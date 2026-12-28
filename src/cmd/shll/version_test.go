@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // installKey is the key a fake builder's installed-map uses for a tool: its
@@ -43,6 +44,9 @@ func versionFake(installedFormulas map[string]bool, versions map[string]string) 
 		if formula, ok := formulaByName[req.Name]; ok && !installedFormulas[formula] {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
+		if req.Name == releases.HexomuxBinaryName && !installedFormulas[releases.HexomuxBinaryName] {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
 		// Delegated probe: `rk desktop status`. rk itself stays on the simulated
 		// PATH; the rk-desktop install state drives the `Installed:` line.
 		if delegated != nil && req.Name == delegated.Probe.Argv[0] && strings.Join(req.Args, " ") == strings.Join(delegated.Probe.Argv[1:], " ") {
@@ -69,6 +73,8 @@ func TestVersion_AllInstalled(t *testing.T) {
 		installed[installKey(tool)] = true
 		versions[tool.Name] = tool.Name + " v0.1.0\n"
 	}
+	installed[releases.HexomuxBinaryName] = true
+	versions[releases.HexomuxBinaryName] = "hexomux version v0.1.3\n"
 	installFakeRunner(t, versionFake(installed, versions))
 
 	prevVer := version
@@ -81,7 +87,7 @@ func TestVersion_AllInstalled(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	want := 1 + len(Roster)
+	want := 2 + len(Roster)
 	if len(lines) != want {
 		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), want, out)
 	}
@@ -100,6 +106,10 @@ func TestVersion_AllInstalled(t *testing.T) {
 		if strings.Contains(lines[i+1], tool.Name+" v0.1.0") {
 			t.Errorf("line %d = %q, must not contain raw %q after normalization", i+1, lines[i+1], tool.Name+" v0.1.0")
 		}
+	}
+	hexomuxLine := lines[len(lines)-1]
+	if !strings.HasPrefix(hexomuxLine, "hexomux") || !strings.Contains(hexomuxLine, "v0.1.3") || strings.Contains(hexomuxLine, "hexomux version") {
+		t.Errorf("hexomux line = %q, want normalized v0.1.3", hexomuxLine)
 	}
 }
 
@@ -641,5 +651,60 @@ func TestProbeToolVersion_AllNamesMissingIsErrNotFound(t *testing.T) {
 
 	if _, err := probeToolVersion(context.Background(), hexokitTool(t)); !errors.Is(err, proc.ErrNotFound) {
 		t.Fatalf("probeToolVersion err = %v, want proc.ErrNotFound when every name is missing", err)
+	}
+}
+
+func TestVersion_HexomuxRowCases(t *testing.T) {
+	cases := []struct {
+		name string
+		res  proc.Result
+		want string
+	}{
+		{
+			name: "conformant hexomux version v0.1.3",
+			res:  proc.Result{Stdout: []byte("hexomux version v0.1.3\n")},
+			want: "v0.1.3",
+		},
+		{
+			name: "missing hexomux",
+			res:  proc.Result{Err: proc.ErrNotFound},
+			want: notInstalledLabel,
+		},
+		{
+			name: "timeout",
+			res:  proc.Result{Err: context.DeadlineExceeded},
+			want: notInstalledLabel,
+		},
+		{
+			name: "empty output",
+			res:  proc.Result{Stdout: []byte("  \n")},
+			want: notInstalledLabel,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+				if req.Name == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+					return tc.res
+				}
+				return proc.Result{Err: proc.ErrNotFound}
+			}})
+
+			var stdout bytes.Buffer
+			if err := runVersion(context.Background(), &stdout); err != nil {
+				t.Fatalf("runVersion err = %v", err)
+			}
+			var hexomuxLine string
+			for _, line := range strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n") {
+				if strings.HasPrefix(line, "hexomux") {
+					hexomuxLine = line
+					break
+				}
+			}
+			if hexomuxLine == "" || !strings.Contains(hexomuxLine, tc.want) {
+				t.Fatalf("hexomux line = %q, want to contain %q\nfull output:\n%s", hexomuxLine, tc.want, stdout.String())
+			}
+		})
 	}
 }

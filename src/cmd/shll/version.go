@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // versionTimeout caps each per-tool `--version` invocation. 2s is generous
@@ -38,9 +39,9 @@ func newVersionCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "version",
 		Short: "print versions of shll and every installed shll tool",
-		Long: `Print a column-aligned plain-text table showing the version of shll itself
-plus every roster tool. Uninstalled tools show "not installed". Output is
-plain text — no colors, no JSON — so it pastes cleanly into bug reports.`,
+		Long: `Print a column-aligned plain-text table showing the version of shll itself,
+every roster tool, and managed hexomux. Uninstalled tools show "not installed".
+Output is plain text — no colors, no JSON — so it pastes cleanly into bug reports.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runVersion(cmd.Context(), cmd.OutOrStdout())
@@ -59,7 +60,20 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 	for _, tool := range Roster {
 		fmt.Fprintf(w, "%s\t%s\n", tool.Name, toolVersion(ctx, tool))
 	}
+	fmt.Fprintf(w, "%s\t%s\n", releases.HexomuxBinaryName, hexomuxVersion(ctx))
 	return w.Flush()
+}
+
+func hexomuxVersion(ctx context.Context) string {
+	out, err := probeVersionByName(ctx, releases.HexomuxBinaryName)
+	if err != nil {
+		return notInstalledLabel
+	}
+	v := normalizeVersion(string(out))
+	if v == "" {
+		return notInstalledLabel
+	}
+	return v
 }
 
 // probeToolVersion is the single definition of the install-mechanism-agnostic

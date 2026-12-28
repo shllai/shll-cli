@@ -22,6 +22,7 @@ import (
 )
 
 const testTmuxVersion = "3.8a-hk1"
+const testHexomuxVersion = "0.1.3"
 
 func installEnvDir(t *testing.T, shell, rcContent string) (func(string) string, string) {
 	t.Helper()
@@ -137,6 +138,11 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 	if spec, ok := assets["shll"]; ok {
 		register(shllSelf.Repo, spec.version, "shll-linux-amd64.tar.gz", spec.files)
 	}
+	if spec, ok := assets[releases.HexomuxRepo]; ok {
+		ver := strings.TrimPrefix(spec.version, "v")
+		tarName := "hexomux-" + ver + "-linux-amd64.tar.gz"
+		register(releases.HexomuxRepo, ver, tarName, spec.files)
+	}
 	if tmuxAsset != nil {
 		ver := strings.TrimPrefix(tmuxAsset.version, "v")
 		tarName := "tmux-" + ver + "-linux-amd64.tar.gz"
@@ -202,7 +208,16 @@ func defaultDirectAssets() map[string]fakeAssetSpec {
 		"idea":    {version: "0.3.0", files: map[string]string{"idea": "i"}},
 		"tu":      {version: "0.8.0", files: map[string]string{"tu": "t", "vendor/helper.sh": "h", "tu.default.conf": "c"}},
 		"hop":     {version: "0.2.0", files: map[string]string{"hop": "p"}},
+		"hexomux": {version: testHexomuxVersion, files: map[string]string{"hexomux": "hm", "hexomuxd": "hmd"}},
 	}
+}
+
+func seedManagedHexomux(t *testing.T, home, ver string) {
+	t.Helper()
+	seedDirectInstall(t, home, releases.HexomuxBinaryName, ver, map[string]string{
+		releases.HexomuxBinaryName: "hexomux-" + ver,
+		releases.HexomuxDaemonName: "hexomuxd-" + ver,
+	}, releases.HexomuxSpec().Symlinks)
 }
 
 func installTmuxPathFake(t *testing.T, path string) {
@@ -257,11 +272,14 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 		}
 	}
 
-	// Verify all 7 direct tools + tmux + symlinks exist under SHLL_HOME.
-	for _, name := range []string{"tmux", "hexokit", "xk", "rk", "run-kit", "fab", "fab-kit", "gig", "wt", "idea", "tu", "hop"} {
+	// Verify all 7 direct tools + tmux + hexomux + symlinks exist under SHLL_HOME.
+	for _, name := range []string{"tmux", "hexomux", "hexomuxd", "hexokit", "xk", "rk", "run-kit", "fab", "fab-kit", "gig", "wt", "idea", "tu", "hop"} {
 		if _, err := os.Lstat(filepath.Join(releases.BinDir(home), name)); err != nil {
 			t.Errorf("missing bin/%s symlink: %v", name, err)
 		}
+	}
+	if ver, ok := releases.HexomuxInstalled(home); !ok || ver != testHexomuxVersion {
+		t.Errorf("HexomuxInstalled = (%q, %v), want (%q, true)", ver, ok, testHexomuxVersion)
 	}
 	// Verify tu multi-file bundle preserved.
 	if _, err := os.Stat(filepath.Join(home, "libexec", "tu", "current", "vendor", "helper.sh")); err != nil {
@@ -279,7 +297,7 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 	if !invocationsContain(f.recordedCalls(), hexokitToolName, "agent", "setup", "--yes") {
 		t.Errorf("expected `hexokit agent setup --yes`")
 	}
-	if !strings.Contains(stdout.String(), "Done — 9 of 9 tools succeeded") {
+	if !strings.Contains(stdout.String(), "Done — 10 of 10 tools succeeded") {
 		t.Errorf("stdout missing summary tail:\n%s", stdout.String())
 	}
 }
@@ -319,10 +337,13 @@ func TestInstall_InstallsManagedTmuxUnconditionallyOverSystem38(t *testing.T) {
 		t.Fatalf("missing bin/tmux symlink: %v", err)
 	}
 
-	// Re-run with managed tmux now installed: idempotent, all roster tools present.
+	// Re-run with managed tmux and hexomux now installed: idempotent, all roster tools present.
 	f2 := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
 			return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+		}
+		if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
 		}
 		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(true)
@@ -345,10 +366,14 @@ func TestInstall_AllAlreadyInstalled(t *testing.T) {
 	env, dir := installWiredEnvDir(t)
 	home := filepath.Join(dir, "shll-home")
 	seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+	seedManagedHexomux(t, home, testHexomuxVersion)
 
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
 			return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+		}
+		if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
 		}
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
@@ -405,7 +430,7 @@ func TestInstall_OneDownloadFailsContinuesOthers(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "fab-kit")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("fab-kit should not be linked after download failure")
 	}
-	if !strings.Contains(stdout.String(), "8 succeeded, 1 failed in 15s") {
+	if !strings.Contains(stdout.String(), "9 succeeded, 1 failed in 15s") {
 		t.Errorf("stdout missing partial summary:\n%s", stdout.String())
 	}
 }
@@ -434,8 +459,9 @@ func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
 	}
 	out := stdout.String()
 	for _, want := range []string{
-		"Would install 9 tools:",
+		"Would install 10 tools:",
 		"tmux-<latest>-linux-amd64.tar.gz (shllai/tmux)",
+		"hexomux-<latest>-linux-amd64.tar.gz (shllai/hexomux)",
 		"hexokit-linux-amd64.tar.gz",
 		"rk desktop install",
 	} {
@@ -486,11 +512,16 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			env, dir := installWiredEnvDir(t)
-			seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+			home := filepath.Join(dir, "shll-home")
+			seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+			seedManagedHexomux(t, home, testHexomuxVersion)
 
 			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 				if filepath.Base(req.Name) == "tmux" {
 					return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+				}
+				if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+					return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
 				}
 				if isRkDesktopProbe(req) {
 					return proc.Result{Stderr: []byte(tc.refusal), ExitCode: 1}
@@ -516,11 +547,16 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 func TestInstall_NoTrustCompatibilityNoOp(t *testing.T) {
 	installTmuxPathFake(t, "/usr/bin/tmux")
 	env, dir := installWiredEnvDir(t)
-	seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+	home := filepath.Join(dir, "shll-home")
+	seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+	seedManagedHexomux(t, home, testHexomuxVersion)
 
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if filepath.Base(req.Name) == "tmux" {
 			return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+		}
+		if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
 		}
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
@@ -617,7 +653,9 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		f := allInstalledHexokitState(false)
 		installFakeRunner(t, f)
 		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-		seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		seedManagedHexomux(t, home, testHexomuxVersion)
 		var stdout, stderr bytes.Buffer
 		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
 			t.Fatalf("runInstall err = %v", err)
@@ -636,7 +674,9 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		f := allInstalledHexokitState(false)
 		installFakeRunner(t, f)
 		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
-		seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		seedManagedHexomux(t, home, testHexomuxVersion)
 		var stdout, stderr bytes.Buffer
 		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
 			t.Fatalf("runInstall err = %v", err)
@@ -656,7 +696,9 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		forceClaudeGate(t, true)
 
 		env, dir := installWiredEnvDir(t)
-		seedDirectInstall(t, filepath.Join(dir, "shll-home"), "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		seedManagedHexomux(t, home, testHexomuxVersion)
 		var stdout, stderr bytes.Buffer
 		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, false, nil); err != nil {
 			t.Fatalf("runInstall err = %v", err)
@@ -736,6 +778,110 @@ func TestInstall_PostInstallSetupTests(t *testing.T) {
 		}
 		if !strings.Contains(stdout.String(), "shll setup shell") {
 			t.Fatalf("expected shll setup shell nudge in stdout, got: %q", stdout.String())
+		}
+	})
+}
+
+func TestInstall_InstallsManagedHexomuxOverSystemAndRepairsMissingDaemon(t *testing.T) {
+	t.Run("unconditional managed install over system hexomux", func(t *testing.T) {
+		startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux-hk1"},
+		}, "")
+
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			switch name {
+			case "tmux":
+				return "/usr/bin/tmux"
+			case "hexomux":
+				return "/usr/local/bin/hexomux"
+			default:
+				return ""
+			}
+		}
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		for _, tool := range Roster {
+			if tool.directManaged() {
+				spec := defaultDirectAssets()[tool.Repo]
+				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+			}
+		}
+
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			if req.Name == "/usr/local/bin/hexomux" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			}
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{}
+		}}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
+			t.Fatalf("runInstall err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.HexomuxInstalled(home); !ok || ver != testHexomuxVersion {
+			t.Fatalf("HexomuxInstalled = (%q, %v), want (%q, true)", ver, ok, testHexomuxVersion)
+		}
+		if !strings.Contains(stdout.String(), "installed hexomux "+testHexomuxVersion) {
+			t.Errorf("expected managed hexomux install output:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("repairs partial managed install missing hexomuxd", func(t *testing.T) {
+		startReleaseServer(t, defaultDirectAssets(), &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux-hk1"},
+		}, "")
+		installTmuxPathFake(t, "")
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		for _, tool := range Roster {
+			if tool.directManaged() {
+				spec := defaultDirectAssets()[tool.Repo]
+				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+			}
+		}
+		seedManagedHexomux(t, home, testHexomuxVersion)
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
+			t.Fatal(err)
+		}
+
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+			}
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{}
+		}}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, false, true, nil); err != nil {
+			t.Fatalf("runInstall err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.HexomuxInstalled(home); !ok || ver != testHexomuxVersion {
+			t.Fatalf("HexomuxInstalled after repair = (%q, %v), want (%q, true)", ver, ok, testHexomuxVersion)
+		}
+		if _, err := os.Lstat(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
+			t.Fatalf("bin/hexomuxd symlink not repaired: %v", err)
 		}
 	})
 }

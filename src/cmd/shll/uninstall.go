@@ -62,10 +62,10 @@ func newUninstallCmd() *cobra.Command {
 		Long: `Uninstall the HexoKit toolkit.
 
 shll uninstall removes every direct-installed roster tool
-(` + "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `), managed ` + "`tmux`" + ` (when
-installed under shll's managed root), and ` + "`shll`" + ` itself. When Homebrew is
-present and legacy ` + "`sahil87/tap/*`" + ` formulas remain installed, those are
-removed too. The desktop app is managed separately.
+(` + "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `), managed ` + "`tmux`" + ` and
+managed ` + "`hexomux`" + ` (` + "`hexomux`" + `, ` + "`hexomuxd`" + `, when installed under shll's managed root),
+and ` + "`shll`" + ` itself. When Homebrew is present and legacy ` + "`sahil87/tap/*`" + ` formulas
+remain installed, those are removed too. The desktop app is managed separately.
 ` + desktopUninstallGuidance + `
 
 shll uninstall prints a removal plan and optional cleanup steps to run before
@@ -236,6 +236,22 @@ func collectDirectUninstallTargets(home string) []uninstallTarget {
 		targets = append(targets, uninstallTarget{
 			tool:     Tool{Name: releases.TmuxBinaryName},
 			symlinks: []string{releases.TmuxBinaryName},
+			isDirect: true,
+		})
+	}
+
+	hexomuxBins := []string{releases.HexomuxBinaryName, releases.HexomuxDaemonName}
+	if ver, ok := releases.InstalledVersion(home, releases.HexomuxBinaryName, releases.HexomuxBinaryName); ok {
+		targets = append(targets, uninstallTarget{
+			tool:     Tool{Name: releases.HexomuxBinaryName},
+			version:  ver,
+			symlinks: hexomuxBins,
+			isDirect: true,
+		})
+	} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.HexomuxBinaryName)); err == nil {
+		targets = append(targets, uninstallTarget{
+			tool:     Tool{Name: releases.HexomuxBinaryName},
+			symlinks: hexomuxBins,
 			isDirect: true,
 		})
 	}

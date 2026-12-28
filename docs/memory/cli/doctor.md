@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, `/Cellar/`-scoped formula trust, shell-init wired; delegated `rk-desktop` probe; managed-first `tmux >= 3.8` check with `system`/`shll-managed` source and `hexokit_features`), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1."
+description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, `/Cellar/`-scoped formula trust, shell-init wired; delegated `rk-desktop` probe; managed-first `tmux >= 3.8` and `hexomux` + `hexomuxd` checks with `system`/`shll-managed` source and `hexokit_features`), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1."
 ---
 # cli/doctor
 
@@ -23,13 +23,14 @@ idea       OK    v0.3.1
 tu         WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
 hop        FAIL           run 'shll install'
 tmux       OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
+hexomux    OK    v0.1.3   shll-managed
 
-4 of 10 tools have problems. Run the suggested commands above, then re-run shll doctor.
+4 of 11 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
-- Ordering is **shll-first, then roster-declared order, then `tmux`**: the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order, followed by the `tmux >= 3.8` check (`evaluateTmux`).
-- **The problem-count denominator is every rendered row, shll and `tmux` included.** The denominator is `len(results)` (`len(Roster)+2`).
-- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; otherwise empty.
+- Ordering is **shll-first, then roster-declared order, then `tmux`, then `hexomux`**: the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order, followed by `evaluateTmux` and `evaluateHexomux` (3bbb).
+- **The problem-count denominator is every rendered row, `shll`, `tmux`, and `hexomux` included.** The denominator is `len(results)` (`len(Roster)+3`).
+- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `hexomux` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
 - Color: the **OK** marker MAY be colored green on a real TTY (`colorEnabled(stdout)` — TTY + `NO_COLOR` gated, via `markerGlyph`). WARN/FAIL are left plain in both modes (no green-equivalent affordance in `ui.go`'s palette, and the wording carries the signal). `doctor`'s stdout is human-facing, not eval-consumed, so the `shell-init` eval-safety color exception does NOT apply here — color is appropriate, mirroring `update`/`install`.
 - The problem-count tail (`%d of %d tools have problems. ...`) is printed only when at least one tool is non-OK (WARN counts as a "problem" for the tail count, even though WARN does not affect the exit code).
 
@@ -44,6 +45,7 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 3. **Formula trusted (Homebrew `/Cellar/` installs only)** — `isBrewCellarTool(home, tool)` checks that the tool is not direct-managed under `home` and resolves on `PATH` (via `evalSymlinksFunc`) to a `/Cellar/` path. Only those Homebrew-managed tools check `trust.available && !trust.trusts(tool.Formula)` → **WARN**; direct-managed tools under `<shll-home>` verify SHA256 digests and skip brew trust.
 4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`.
 5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which checks `<home>/libexec/tmux/current/tmux` before non-managed `PATH` `tmux` (preferring `shll-managed` over `system` when both exist) and runs `probeTmuxFeatures(ctx, binPath)` via `internal/proc` (`proc.RunCapturedEnv` with `TMUX=`/`TMUX_PANE=` and bounded `versionTimeout` against an isolated `-S <tmpDir>/probe.sock` server cleaned up via `defer os.RemoveAll(tmpDir)`). `evaluateTmux` sets `OK` when `MeetsFloor` (both `shll-managed` and stock `system >= 3.8` without features), populates `HexokitFeatures` when non-empty, sets `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and sets `FAIL` with `suggestMissing` when missing.
+6. **`hexomux` (`evaluateHexomux`)** — calls `probeHexomuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which inspects managed `<home>/libexec/hexomux/current` + `bin/hexomux` first (verifying `releases.HexomuxInstalled(home)` for `hexomuxd` companion completeness and running `<bin> --version` via `probeVersionByName` under `versionTimeout`) and falls back to non-managed `PATH` `hexomux`. `evaluateHexomux` sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestHexomuxUnreportable`) when `!st.VersionOK`, `FAIL` (`suggestHexomuxDaemonMissing`) when `st.ManagedVersion != "" && !st.DaemonPresent`, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy; its `FAIL` contributes to `anyFail` (exit 1) (3bbb).
 
 **Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`hexokit`, `wt`, `tu`, `hop`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `rk-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
 
@@ -127,6 +129,8 @@ The actionable hint on each non-OK line (and in the JSON `suggestion` field) is 
 suggestMissing                  = "run 'shll install'"
 suggestUnreportableFmt          = "installed but '%s --version' failed — try 'shll update %s' (or 'shll install')"                                 // (tool.Name, tool.Name)
 suggestTmuxBelowFloorFmt        = "tmux %s is below 3.8 — run 'shll install'"                                                                      // st.Version
+suggestHexomuxUnreportable      = "installed but 'hexomux --version' failed — try 'shll update' (or 'shll install')"                              // fixed text (3bbb)
+suggestHexomuxDaemonMissing     = "hexomuxd companion binary missing — run 'shll install'"                                                         // fixed text (3bbb)
 suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. rk desktop install) (t26g)
 suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. rk desktop status) (t26g)
 suggestNotWired                 = "not wired — run 'shll setup shell' then 'exec $SHELL'"                                                          // fixed text
@@ -237,7 +241,7 @@ type doctorResult struct {
 ]
 ```
 
-- **The first object is the always-OK shll-first object** (bb7r): `tool:"shll"`, `status:"OK"`, version from the package var, `shell_init:false`, `wired:false`, empty suggestion — see [The prepended shll-first row](#the-prepended-shll-first-row). The array length is `len(Roster)+1` (`TestDoctor_JSONShapeAndExit` asserts `len(results) == len(Roster)+1` and `results[0].Tool == shllSelf.Name`). The shll object carries no distinct self-marker in the doctor schema — the doctor `doctorResult` struct is unchanged; the shll-first *position* identifies it (unlike `list --json`, which adds a `self` field — the two surfaces serve different schemas).
+- **The first object is the always-OK shll-first object** (bb7r): `tool:"shll"`, `status:"OK"`, version from the package var, `shell_init:false`, `wired:false`, empty suggestion — see [The prepended shll-first row](#the-prepended-shll-first-row). The array length is `len(Roster)+3` (`shll` + `Roster` + `tmux` + `hexomux`, guarded by `TestDoctor_JSONShapeAndExit` and `TestDoctor_HexomuxRow`). The shll object carries no distinct self-marker in the doctor schema — the doctor `doctorResult` struct is unchanged; the shll-first *position* identifies it (unlike `list --json`, which adds a `self` field — the two surfaces serve different schemas).
 - `shell_init` is `true` exactly when `len(tool.ShellInit) > 0` (so `idea`/`fab-kit`/`gig`/`rk-desktop` are `false`, and `wired` is `false`/not meaningful for them; `shll` is also `false`). A delegated tool's object is probe-derived: `on_path`/`version_ok`/`version` come from the `Installed:` line of its Probe spec (`TestDoctor_RkDesktopJSONFields`).
 - Rendered via `json.NewEncoder(stdout)` with `SetIndent("", "  ")` — **indented (two-space) output with a trailing newline**. (The intake speculated a compact array; the implementation chose indented for readability — `json.Encoder` always appends the trailing newline.)
 - **No ANSI color regardless of TTY** — machine consumers must get clean JSON. The `--json` path never touches `colorEnabled`.

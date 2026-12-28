@@ -19,6 +19,7 @@ import (
 const installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
 
 const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
+const hexomuxPreviewRepo = "shllai/" + releases.HexomuxRepo
 
 const tmuxPreviewVersionPlaceholder = "<latest>"
 
@@ -29,9 +30,10 @@ func newInstallCmd() *cobra.Command {
 		Long: `Install every roster tool that isn't already installed.
 
 shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
-and installs custom ` + "`shllai/tmux`" + ` unconditionally into ` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `
-(so HexoKit's ` + "`hexokit_features`" + ` extensions are active even when stock system ` + "`tmux >= 3.8`" + ` is
-already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
+and installs custom ` + "`shllai/tmux`" + ` (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `) and managed ` + "`shllai/hexomux`" + `
+(` + "`libexec/hexomux/<ver>/`" + ` + ` + "`bin/hexomux`" + `, ` + "`bin/hexomuxd`" + `) unconditionally
+(so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid engine are active even when stock system
+` + "`tmux >= 3.8`" + ` or ` + "`hexomux`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `
 with zero Homebrew or sudo required.
 
@@ -107,6 +109,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 
 	tmuxSt := probeTmuxStatus(ctx, home)
 	needsTmux := !tmuxSt.Managed
+	hexomuxSt := probeHexomuxStatus(ctx, home)
+	needsHexomux := !hexomuxSt.Managed
 
 	var directMissing []Tool
 	var delegatedMissing []Tool
@@ -147,6 +151,9 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	if needsTmux {
 		directCount++
 	}
+	if needsHexomux {
+		directCount++
+	}
 	if directCount == 0 && len(delegatedMissing) == 0 {
 		fmt.Fprintln(stdout, allInstalledMsg)
 		if !dryRun {
@@ -156,7 +163,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	}
 
 	if dryRun {
-		rows := installDirectPreviewRows(needsTmux, directMissing, delegatedMissing)
+		rows := installDirectPreviewRows(needsTmux, needsHexomux, directMissing, delegatedMissing)
 		printInstallPreview(stdout, rows)
 		return nil
 	}
@@ -170,6 +177,9 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	var reqs []releases.InstallRequest
 	if needsTmux {
 		reqs = append(reqs, releases.InstallRequest{Spec: releases.TmuxSpec()})
+	}
+	if needsHexomux {
+		reqs = append(reqs, releases.InstallRequest{Spec: releases.HexomuxSpec()})
 	}
 	for _, t := range directMissing {
 		reqs = append(reqs, releases.InstallRequest{Spec: t.releaseSpec()})
@@ -262,12 +272,18 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	return nil
 }
 
-func installDirectPreviewRows(needsTmux bool, directMissing, delegatedMissing []Tool) []previewRow {
+func installDirectPreviewRows(needsTmux, needsHexomux bool, directMissing, delegatedMissing []Tool) []previewRow {
 	var rows []previewRow
 	if needsTmux {
 		rows = append(rows, previewRow{
 			label: releases.TmuxBinaryName,
 			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.TmuxTarballPattern, tmuxPreviewVersionPlaceholder), tmuxPreviewRepo),
+		})
+	}
+	if needsHexomux {
+		rows = append(rows, previewRow{
+			label: releases.HexomuxBinaryName,
+			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.HexomuxTarballPattern, tmuxPreviewVersionPlaceholder), hexomuxPreviewRepo),
 		})
 	}
 	for _, t := range directMissing {

@@ -61,9 +61,9 @@ const (
 	checkStatusNotInManifest = "not in manifest" // released backend: name absent from the manifest
 
 	// tmuxNoneInstalled is emitted as the installed version for the managed
-	// tmux row when neither shll-managed tmux nor system tmux is present so
-	// both human output and --json consumers see that managed tmux is missing
-	// and update_available is true.
+	// tmux and hexomux rows when neither managed nor system binary is present
+	// so both human output and --json consumers see it is missing and
+	// update_available is true.
 	tmuxNoneInstalled = "none"
 )
 
@@ -121,23 +121,26 @@ type checkTarget struct {
 	formulaLeaf string
 	brewFormula string
 	repo        string
-	tool        Tool // the roster entry (zero for shll-self and managed tmux)
+	tool        Tool // the roster entry (zero for shll-self, managed tmux, and managed hexomux)
 	isTmux      bool // true for the managed shllai/tmux target
+	isHexomux   bool // true for the managed shllai/hexomux target
 }
 
 // checkUpdateRow is one target's resolution outcome. installed/latest are
 // normalized versions; "" means unresolved. inManifest and fetchFailed
 // distinguish the two backend-specific unresolved causes for human rendering.
 type checkUpdateRow struct {
-	name        string
-	formulaLeaf string
-	installed   string // "" = not installed (or tmuxNoneInstalled for absent tmux)
-	latest      string // "" = unresolved (not in manifest / fetch failed)
-	notify      string // released backend only: the manifest's raw notify value
-	inManifest  bool   // released backend: name present in the manifest
-	fetchFailed bool   // per-tool releases fetch failed
-	isTmux      bool   // true for the managed shllai/tmux row
-	tmuxManaged bool   // true when shll-managed tmux is installed under home
+	name           string
+	formulaLeaf    string
+	installed      string // "" = not installed (or tmuxNoneInstalled for absent tmux/hexomux)
+	latest         string // "" = unresolved (not in manifest / fetch failed)
+	notify         string // released backend only: the manifest's raw notify value
+	inManifest     bool   // released backend: name present in the manifest
+	fetchFailed    bool   // per-tool releases fetch failed
+	isTmux         bool   // true for the managed shllai/tmux row
+	tmuxManaged    bool   // true when shll-managed tmux is installed under home
+	isHexomux      bool   // true for the managed shllai/hexomux row
+	hexomuxManaged bool   // true when shll-managed hexomux (+ hexomuxd) is installed under home
 }
 
 func newCheckUpdatesCmd() *cobra.Command {
@@ -229,7 +232,7 @@ func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source strin
 // brewFormula/formulaLeaf — its installed anchor resolves through its Probe
 // spec (resolveOneTarget) and the JSON `formula` field falls back to its name.
 func checkUpdateTargets() []checkTarget {
-	targets := make([]checkTarget, 0, len(Roster)+2)
+	targets := make([]checkTarget, 0, len(Roster)+3)
 	targets = append(targets, checkTarget{
 		name:        shllSelf.Name,
 		formulaLeaf: strings.TrimPrefix(shllFormula, formulaPrefix),
@@ -253,6 +256,12 @@ func checkUpdateTargets() []checkTarget {
 		formulaLeaf: releases.TmuxBinaryName,
 		repo:        releases.TmuxRepo,
 		isTmux:      true,
+	})
+	targets = append(targets, checkTarget{
+		name:        releases.HexomuxBinaryName,
+		formulaLeaf: releases.HexomuxBinaryName,
+		repo:        releases.HexomuxRepo,
+		isHexomux:   true,
 	})
 	return targets
 }
@@ -281,6 +290,9 @@ func resolveCheckUpdates(ctx context.Context, home string, targets []checkTarget
 func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest, hasLegacyTap func() bool) checkUpdateRow {
 	if tgt.isTmux {
 		return resolveTmuxTarget(ctx, home, tgt, source, manifest)
+	}
+	if tgt.isHexomux {
+		return resolveHexomuxTarget(ctx, home, tgt, source, manifest)
 	}
 	row := checkUpdateRow{name: tgt.name, formulaLeaf: tgt.formulaLeaf}
 	if tgt.name == shllSelf.Name {
@@ -319,38 +331,41 @@ func resolveTmuxTarget(ctx context.Context, home string, tgt checkTarget, source
 		isTmux:      true,
 	}
 	row.installed, row.tmuxManaged = probeTmuxCheckInstalled(ctx, home)
+	resolveDirectEngineLatest(ctx, &row, tgt, source, manifest, normalizeTmuxTag)
+	return row
+}
 
+func resolveDirectEngineLatest(ctx context.Context, row *checkUpdateRow, tgt checkTarget, source string, manifest versions.Manifest, normalize func(string) string) {
 	switch source {
 	case sourceReleased:
 		if mt, ok := manifestEntry(manifest, tgt); ok {
 			row.inManifest = true
-			row.latest = normalizeTmuxTag(mt.Latest)
+			row.latest = normalize(mt.Latest)
 			row.notify = mt.Notify
 			if row.notify == "" {
 				row.notify = versions.NotifyMinor
 			}
-			break
+			return
 		}
 		// Fallback for older deployed versions.json manifests that do not yet
-		// publish a "tmux" row: resolve via the zero-quota /releases/latest
-		// redirect so check-updates surfaces managed tmux immediately.
+		// publish this managed engine row: resolve via the zero-quota
+		// /releases/latest redirect so check-updates surfaces it immediately.
 		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
 		if err != nil {
 			row.fetchFailed = true
-			break
+			return
 		}
 		row.inManifest = true
-		row.latest = normalizeTmuxTag(latest)
+		row.latest = normalize(latest)
 		row.notify = versions.NotifyMinor
 	case sourceGithub:
 		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
 		if err != nil {
 			row.fetchFailed = true
-			break
+			return
 		}
-		row.latest = normalizeTmuxTag(latest)
+		row.latest = normalize(latest)
 	}
-	return row
 }
 
 func probeTmuxCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
@@ -374,6 +389,34 @@ func probeTmuxCheckInstalled(ctx context.Context, home string) (installed string
 
 func normalizeTmuxTag(raw string) string {
 	return strings.TrimPrefix(strings.TrimSpace(raw), "v")
+}
+
+// resolveHexomuxTarget resolves the managed shllai/hexomux check-updates row.
+// Managed hexomux (+ hexomuxd) takes precedence; when absent, reports system
+// `hexomux --version` or "none" with hexomuxManaged=false so update_available is true.
+func resolveHexomuxTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
+	row := checkUpdateRow{
+		name:        tgt.name,
+		formulaLeaf: tgt.formulaLeaf,
+		isHexomux:   true,
+	}
+	row.installed, row.hexomuxManaged = probeHexomuxCheckInstalled(ctx, home)
+	resolveDirectEngineLatest(ctx, &row, tgt, source, manifest, changelog.NormalizeVer)
+	return row
+}
+
+func probeHexomuxCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
+	if home != "" {
+		if managedVer, ok := releases.HexomuxInstalled(home); ok {
+			return changelog.NormalizeVer(managedVer), true
+		}
+	}
+	if sysPath := proc.Path(releases.HexomuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		if ver, ok := probeHexomuxVersion(ctx, sysPath); ok {
+			return changelog.NormalizeVer(ver), false
+		}
+	}
+	return tmuxNoneInstalled, false
 }
 
 // manifestEntry looks a target's row up in the versions manifest by its roster
@@ -413,6 +456,12 @@ func rowUpdateAvailable(r checkUpdateRow) bool {
 		}
 		return releases.CompareTmuxVersion(r.latest, r.installed) > 0
 	}
+	if r.isHexomux {
+		if !r.hexomuxManaged {
+			return true
+		}
+		return changelog.CompareVer(r.latest, r.installed) > 0
+	}
 	return changelog.CompareVer(r.latest, r.installed) > 0
 }
 
@@ -423,6 +472,12 @@ func rowUpdateAvailable(r checkUpdateRow) bool {
 func rowNotable(r checkUpdateRow) bool {
 	if r.isTmux {
 		return rowUpdateAvailable(r) && r.notify != versions.NotifyNever
+	}
+	if r.isHexomux {
+		if !r.hexomuxManaged {
+			return rowUpdateAvailable(r) && r.notify != versions.NotifyNever
+		}
+		return versions.Notable(r.notify, r.installed, r.latest)
 	}
 	return versions.Notable(r.notify, r.installed, r.latest)
 }

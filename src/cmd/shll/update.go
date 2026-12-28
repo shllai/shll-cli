@@ -86,7 +86,8 @@ checksums.txt (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 
 With no arguments the command processes shll itself, the whole roster, and
-installs or upgrades custom ` + "`shllai/tmux`" + ` alongside the roster. Pass one or more targets
+installs or upgrades custom ` + "`shllai/tmux`" + ` and managed ` + "`shllai/hexomux`" + `
+(` + "`libexec/hexomux/<ver>/`" + `, ` + "`bin/hexomux`" + `, ` + "`bin/hexomuxd`" + `) alongside the roster. Pass one or more targets
 to scope the run. Valid targets are ` + validTargets() + `.
 The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
 any work.
@@ -216,6 +217,14 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			beforeVer: tmuxSt.ManagedVersion,
 			hasDirect: tmuxSt.Managed,
 			isTmux:    true,
+		})
+		hexomuxSt := probeHexomuxStatus(ctx, home)
+		directCandidates = append(directCandidates, updateDirectTarget{
+			tool:      Tool{Name: releases.HexomuxBinaryName, Repo: releases.HexomuxRepo},
+			spec:      releases.HexomuxSpec(),
+			label:     releases.HexomuxBinaryName,
+			beforeVer: changelog.NormalizeVer(hexomuxSt.ManagedVersion),
+			hasDirect: hexomuxSt.Managed,
 		})
 	}
 

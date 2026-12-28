@@ -118,6 +118,70 @@ func probeTmuxBinaryVersion(ctx context.Context, binPath, fallbackVer string) (v
 	return releases.TmuxVersionMeetsFloor(releases.TmuxBinaryName + " " + fallbackVer)
 }
 
+// hexomuxStatus captures the detected hexomux installation (managed or system PATH).
+type hexomuxStatus struct {
+	Installed      bool   // true when hexomux is found (managed or system PATH)
+	Managed        bool   // true when managed libexec/hexomux/current has hexomux + hexomuxd and both bin/ symlinks and VersionOK
+	DaemonPresent  bool   // true when hexomuxd is present alongside managed hexomux
+	VersionOK      bool   // true when `hexomux --version` exited 0 and normalized to non-empty version
+	Version        string // normalized `hexomux --version` output (e.g. "v0.1.3")
+	ManagedVersion string // version dir name from libexec/hexomux/current when managed layout exists
+	Source         string // releases.HexomuxSourceManaged | releases.HexomuxSourceSystem | ""
+	BinPath        string
+}
+
+// probeHexomuxStatus inspects shll-managed hexomux (under home) first and falls
+// back to non-managed PATH hexomux when no managed hexomux binary is present.
+func probeHexomuxStatus(ctx context.Context, home string) hexomuxStatus {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if managedVer, ok := releases.InstalledVersion(home, releases.HexomuxBinaryName, releases.HexomuxBinaryName); ok {
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		if info, err := os.Stat(managedBin); err == nil && info.Mode().IsRegular() {
+			_, daemonOK := releases.HexomuxInstalled(home)
+			ver, verOK := probeHexomuxVersion(ctx, managedBin)
+			return hexomuxStatus{
+				Installed:      true,
+				Managed:        daemonOK && verOK,
+				DaemonPresent:  daemonOK,
+				VersionOK:      verOK,
+				Version:        ver,
+				ManagedVersion: managedVer,
+				Source:         releases.HexomuxSourceManaged,
+				BinPath:        managedBin,
+			}
+		}
+	}
+
+	if sysPath := proc.Path(releases.HexomuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		ver, verOK := probeHexomuxVersion(ctx, sysPath)
+		return hexomuxStatus{
+			Installed: true,
+			Managed:   false,
+			VersionOK: verOK,
+			Version:   ver,
+			Source:    releases.HexomuxSourceSystem,
+			BinPath:   sysPath,
+		}
+	}
+
+	return hexomuxStatus{}
+}
+
+func probeHexomuxVersion(ctx context.Context, binPath string) (string, bool) {
+	out, err := probeVersionByName(ctx, binPath)
+	if err != nil {
+		return "", false
+	}
+	ver := normalizeVersion(string(out))
+	if ver == "" {
+		return "", false
+	}
+	return ver, true
+}
+
 // probeTmuxFeatures queries #{hexokit_features} on binPath using an isolated
 // ephemeral socket inside a temporary directory so live tmux servers are never
 // touched and no socket files remain in /tmp/tmux-<uid>/. Degrades to nil on

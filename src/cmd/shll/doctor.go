@@ -52,6 +52,13 @@ const (
 	suggestUnreportableFmt = "installed but '%s --version' failed — try 'shll update %s' (or 'shll install')"
 	// suggestTmuxBelowFloorFmt takes the installed tmux version.
 	suggestTmuxBelowFloorFmt = "tmux %s is below 3.8 — run 'shll install'"
+	// suggestHexomuxUnreportable is printed when hexomux is present on PATH or
+	// in managed layout but `hexomux --version` fails, times out, or prints no
+	// version token.
+	suggestHexomuxUnreportable = "installed but 'hexomux --version' failed — try 'shll update' (or 'shll install')"
+	// suggestHexomuxDaemonMissing is printed when managed hexomux is present but
+	// its companion hexomuxd binary or bin/hexomuxd symlink is missing.
+	suggestHexomuxDaemonMissing = "hexomuxd companion binary missing — run 'shll install'"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
 	// tool whose probe reports absent — there is no formula to brew-install, so
 	// the suggestion names the tool's delegated install argv (e.g. `rk desktop
@@ -113,9 +120,9 @@ tool, doctor checks that (1) the binary is on PATH, (2) it reports a version,
 (direct GitHub Release installs verify SHA256 digests and skip brew trust), and
 (4) — for tools that ship shell integration (hexokit, wt, tu, hop) — shll's
 composed shell-init eval block is present in your rc file. rk-desktop is
-checked through ` + "`rk desktop status`" + `. doctor also checks that tmux >= 3.8 is
-available (reporting version, source: system or shll-managed, and
-hexokit_features when supported).
+checked through ` + "`rk desktop status`" + `. doctor also checks that tmux >= 3.8 and
+hexomux (+ hexomuxd when managed) are available (reporting version, source:
+system or shll-managed, and hexokit_features when supported).
 
 Each tool gets one line with an OK / WARN / FAIL marker; non-OK lines carry an
 actionable suggestion. A missing or non-running binary is FAIL; an installed tool
@@ -162,7 +169,7 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 	fact := resolveWiringFact(env)
 	trust := resolveTrustFact(ctx)
 
-	results := make([]doctorResult, 0, len(Roster)+2)
+	results := make([]doctorResult, 0, len(Roster)+3)
 	anyFail := false
 	results = append(results, shllDoctorResult(env))
 	for _, tool := range Roster {
@@ -182,6 +189,11 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		anyFail = true
 	}
 	results = append(results, tmuxRes)
+	hexomuxRes := evaluateHexomux(ctx, home)
+	if hexomuxRes.Status == markerFail {
+		anyFail = true
+	}
+	results = append(results, hexomuxRes)
 
 	var renderErr error
 	if jsonOut {
@@ -514,6 +526,46 @@ func evaluateTmux(ctx context.Context, home string) doctorResult {
 		HexokitFeatures: st.HexokitFeatures,
 		OnPath:          true,
 		VersionOK:       true,
+	}
+}
+
+func evaluateHexomux(ctx context.Context, home string) doctorResult {
+	st := probeHexomuxStatus(ctx, home)
+	if !st.Installed {
+		return doctorResult{
+			Tool:       releases.HexomuxBinaryName,
+			Status:     markerFail,
+			Suggestion: suggestMissing,
+		}
+	}
+	if !st.VersionOK {
+		return doctorResult{
+			Tool:       releases.HexomuxBinaryName,
+			Status:     markerFail,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  false,
+			Suggestion: suggestHexomuxUnreportable,
+		}
+	}
+	if st.ManagedVersion != "" && !st.DaemonPresent {
+		return doctorResult{
+			Tool:       releases.HexomuxBinaryName,
+			Status:     markerFail,
+			Version:    st.Version,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  true,
+			Suggestion: suggestHexomuxDaemonMissing,
+		}
+	}
+	return doctorResult{
+		Tool:      releases.HexomuxBinaryName,
+		Status:    markerOK,
+		Version:   st.Version,
+		Source:    st.Source,
+		OnPath:    true,
+		VersionOK: true,
 	}
 }
 

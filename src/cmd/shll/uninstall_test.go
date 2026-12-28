@@ -531,6 +531,7 @@ func TestUninstall_DirectBrewFreeRemovesAllAndPrunesDirs(t *testing.T) {
 	seedDirectInstall(t, home, "hexokit", "3.10.0", map[string]string{"hexokit": "hk"}, hkTool.releaseSpec().Symlinks)
 	seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
 	seedDirectInstall(t, home, "tmux", "3.8a", map[string]string{"tmux": "tm"}, releases.TmuxSpec().Symlinks)
+	seedManagedHexomux(t, home, "0.1.3")
 	seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "sh"}, shllSelf.releaseSpec().Symlinks)
 
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
@@ -547,8 +548,13 @@ func TestUninstall_DirectBrewFreeRemovesAllAndPrunesDirs(t *testing.T) {
 	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("expected empty managed home %s to be pruned, stat err = %v", home, err)
 	}
+	for _, rel := range []string{"bin/hexomux", "bin/hexomuxd", "libexec/hexomux"} {
+		if _, err := os.Lstat(filepath.Join(home, rel)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s should be removed, lstat err = %v", rel, err)
+		}
+	}
 	out := stdout.String()
-	for _, want := range []string{"Done — 4 of 4 tools succeeded", shllFarewellMsg, hexokitDaemonStopHint, shellUnwireHint} {
+	for _, want := range []string{"Done — 5 of 5 tools succeeded", shllFarewellMsg, hexokitDaemonStopHint, shellUnwireHint} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout missing %q:\n%s", want, out)
 		}
@@ -683,5 +689,29 @@ func TestPrintRemovalPlan_AgentUnwireHint(t *testing.T) {
 				t.Errorf("contains agentUnwireHint = %v, want %v; output:\n%s", got, tc.wantAgent, stdout.String())
 			}
 		})
+	}
+}
+
+func TestUninstall_DirectRemovesManagedHexomuxAndDualSymlinks(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "shll-home")
+	t.Setenv(releases.EnvShllHome, home)
+	seedManagedHexomux(t, home, "0.1.3")
+
+	f := &fakeRunner{respond: func(proc.Request) proc.Result {
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+	t0 := time.Unix(1000, 0)
+	installFakeClock(t, t0, t0.Add(time.Second))
+
+	var stdout, stderr bytes.Buffer
+	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
+	}
+	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("expected empty managed home %s to be pruned, stat err = %v", home, err)
+	}
+	if !strings.Contains(stdout.String(), "Done — 1 of 1 tools succeeded") {
+		t.Errorf("unexpected stdout:\n%s", stdout.String())
 	}
 }
