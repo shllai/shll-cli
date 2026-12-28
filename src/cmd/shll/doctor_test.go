@@ -150,12 +150,28 @@ func installCellarPaths(t *testing.T) {
 	}
 }
 
+func installDoctorPathsFake(t *testing.T, tmuxPath, hexomuxPath string) {
+	t.Helper()
+	prev := proc.Path
+	t.Cleanup(func() { proc.Path = prev })
+	proc.Path = func(name string) string {
+		switch name {
+		case "tmux":
+			return tmuxPath
+		case releases.HexomuxBinaryName:
+			return hexomuxPath
+		default:
+			return ""
+		}
+	}
+}
+
 // writeWiredRC creates a canonically wired .zshenv (`# >>> shll path >>>`) and
 // .zshrc (1-line `# >>> shll >>>` eval) inside a fresh temp dir and returns the
 // dir (suitable for ZDOTDIR).
 func writeWiredRC(t *testing.T) string {
 	t.Helper()
-	installTmuxPathFake(t, "/usr/bin/tmux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "shll-home"), 0o755); err != nil {
 		t.Fatalf("mkdir shll-home: %v", err)
@@ -175,7 +191,7 @@ func writeWiredRC(t *testing.T) string {
 // writeUnwiredRC creates a .zshrc with no shll block and returns its dir.
 func writeUnwiredRC(t *testing.T) string {
 	t.Helper()
-	installTmuxPathFake(t, "/usr/bin/tmux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"), 0o644); err != nil {
 		t.Fatalf("write rc: %v", err)
@@ -187,7 +203,7 @@ func writeUnwiredRC(t *testing.T) string {
 // close sentinel (locateBlock reports partial) and returns its dir.
 func writeCorruptRC(t *testing.T) string {
 	t.Helper()
-	installTmuxPathFake(t, "/usr/bin/tmux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
 	dir := t.TempDir()
 	corrupt := "export FOO=bar\n" + openSentinel + "\neval \"$(shll shell-init zsh)\"\n" // open, no close
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(corrupt), 0o644); err != nil {
@@ -276,7 +292,7 @@ func TestDoctor_ProblemTailDenominatorCountsAllRows(t *testing.T) {
 	_ = runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
 	out := stdout.String()
 
-	want := fmt.Sprintf("1 of %d tools have problems", len(Roster)+2)
+	want := fmt.Sprintf("1 of %d tools have problems", len(Roster)+3)
 	if !strings.Contains(out, want) {
 		t.Errorf("problem tail denominator wrong: want %q in output:\n%s", want, out)
 	}
@@ -376,7 +392,7 @@ func TestDoctor_MissingDominatesWiring(t *testing.T) {
 // --- unresolvable $SHELL degradation ------------------------------------------
 
 func TestDoctor_UnresolvableShellDegradesToWarn(t *testing.T) {
-	installTmuxPathFake(t, "/usr/bin/tmux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
 	installFakeRunner(t, doctorFake(nil)) // all installed + runnable
 	// $SHELL is unsupported → wiring cannot resolve. Binary checks still run.
 	dir := t.TempDir()
@@ -430,9 +446,9 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 	if err := json.Unmarshal(raw, &results); err != nil {
 		t.Fatalf("JSON unmarshal err = %v\noutput:\n%s", err, raw)
 	}
-	// One shll-first object plus one per roster tool plus tmux.
-	if len(results) != len(Roster)+2 {
-		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux)", len(results), len(Roster)+2)
+	// One shll-first object plus one per roster tool plus tmux plus hexomux.
+	if len(results) != len(Roster)+3 {
+		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux + hexomux)", len(results), len(Roster)+3)
 	}
 	// shll-first object, then roster order preserved (offset by 1).
 	if results[0].Tool != shllSelf.Name {
@@ -1207,6 +1223,7 @@ func TestDoctor_PreMigrationEvalOnlyBlockWarnsNotWired(t *testing.T) {
 				t.Fatalf("expected outdatedWiring=true for %s, got %+v", tc.name, fact)
 			}
 
+			installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
 			installFakeRunner(t, doctorFake(nil))
 			var stdout, stderr bytes.Buffer
 			if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
@@ -1217,4 +1234,144 @@ func TestDoctor_PreMigrationEvalOnlyBlockWarnsNotWired(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDoctor_HexomuxRow(t *testing.T) {
+	t.Run("managed hexomux OK in text and JSON", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		home := filepath.Join(dir, "shll-home")
+		seedManagedHexomux(t, home, "0.1.3")
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor json err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != len(Roster)+3 || results[len(results)-1].Tool != releases.HexomuxBinaryName {
+			t.Fatalf("expected hexomux as last of %d rows, got %+v", len(Roster)+3, results)
+		}
+		hm := resultByTool(results)[releases.HexomuxBinaryName]
+		if hm.Status != markerOK || hm.Version != "v0.1.3" || hm.Source != releases.HexomuxSourceManaged || !hm.OnPath || !hm.VersionOK {
+			t.Errorf("hexomux json = %+v, want OK / v0.1.3 / shll-managed", hm)
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor text err = %v", err)
+		}
+		if !lineHas(stdout.String(), "hexomux", "v0.1.3") || !lineHas(stdout.String(), "hexomux", releases.HexomuxSourceManaged) {
+			t.Errorf("expected hexomux OK v0.1.3 shll-managed in text:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("system hexomux OK in text and JSON", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == "/usr/local/bin/hexomux" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor json err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		hm := resultByTool(results)[releases.HexomuxBinaryName]
+		if hm.Status != markerOK || hm.Version != "v0.1.0" || hm.Source != releases.HexomuxSourceSystem || !hm.OnPath || !hm.VersionOK {
+			t.Errorf("hexomux json = %+v, want OK / v0.1.0 / system", hm)
+		}
+	})
+
+	t.Run("missing hexomux FAILs", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		installDoctorPathsFake(t, "/usr/bin/tmux", "")
+		installFakeRunner(t, doctorFake(nil))
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("err = %v, want errSilent", err)
+		}
+		if !lineHas(stdout.String(), "hexomux", markerFail) || !lineHas(stdout.String(), "hexomux", suggestMissing) {
+			t.Errorf("expected hexomux FAIL with install suggestion:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("unreportable hexomux --version FAILs", func(t *testing.T) {
+		for _, state := range []doctorVersionState{dvUnreportable, dvEmpty} {
+			dir := writeWiredRC(t)
+			installFakeRunner(t, doctorFake(map[string]doctorVersionState{"/usr/local/bin/hexomux": state}))
+
+			var stdout, stderr bytes.Buffer
+			err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
+			if !errors.Is(err, errSilent) {
+				t.Fatalf("state %d: err = %v, want errSilent", state, err)
+			}
+			var results []doctorResult
+			if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+				t.Fatal(err)
+			}
+			hm := resultByTool(results)[releases.HexomuxBinaryName]
+			if hm.Status != markerFail || !hm.OnPath || hm.VersionOK || hm.Suggestion != suggestHexomuxUnreportable {
+				t.Errorf("state %d: hexomux json = %+v", state, hm)
+			}
+		}
+	})
+
+	t.Run("missing hexomuxd companion FAILs", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		home := filepath.Join(dir, "shll-home")
+		seedManagedHexomux(t, home, "0.1.3")
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
+			t.Fatal(err)
+		}
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("err = %v, want errSilent", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		hm := resultByTool(results)[releases.HexomuxBinaryName]
+		if hm.Status != markerFail || !hm.OnPath || !hm.VersionOK || hm.Version != "v0.1.3" || hm.Suggestion != suggestHexomuxDaemonMissing {
+			t.Errorf("missing hexomuxd json = %+v", hm)
+		}
+	})
 }

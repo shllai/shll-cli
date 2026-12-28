@@ -149,9 +149,9 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// One row per tool: shll first, then the roster, then managed tmux.
-	if len(lines) != len(Roster)+2 {
-		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+2, out)
+	// One row per tool: shll first, then the roster, then managed tmux, then managed hexomux.
+	if len(lines) != len(Roster)+3 {
+		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+3, out)
 	}
 	// shll first: notable patch bump under notify:patch. Non-TTY buffer → the
 	// arrow ASCII-degrades to `->` and no ANSI is emitted.
@@ -745,6 +745,183 @@ func TestCheckUpdates_ManagedTmux_ReleasedAndGithub(t *testing.T) {
 		item := findTmuxItem(t, stdout.Bytes())
 		if item.Installed != "3.8a-hk1" || item.Latest != "3.8a-hk3" || !item.UpdateAvailable || item.Notify != "" || item.Notable != nil {
 			t.Fatalf("tmux github json = %+v, want notify/notable omitted", item)
+		}
+	})
+}
+
+func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
+	const hexomuxManifest = `{
+		"schema": 1,
+		"generated_at": "2026-12-28T00:00:00Z",
+		"tools": {
+			"hexomux": {"latest": "0.1.3", "notify": "minor", "formula": "hexomux"}
+		}
+	}`
+
+	findHexomuxItem := func(t *testing.T, raw []byte) checkUpdateItem {
+		t.Helper()
+		var report checkUpdatesReport
+		if err := json.Unmarshal(raw, &report); err != nil {
+			t.Fatalf("invalid JSON: %v\n%s", err, string(raw))
+		}
+		for _, item := range report.Tools {
+			if item.Name == releases.HexomuxBinaryName {
+				return item
+			}
+		}
+		t.Fatalf("hexomux row missing from tools[]:\n%s", string(raw))
+		return checkUpdateItem{}
+	}
+
+	t.Run("managed absent with system hexomux reports update_available and notable", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.HexomuxBinaryName {
+				return "/usr/local/bin/hexomux"
+			}
+			return ""
+		}
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == "/usr/local/bin/hexomux" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates json err = %v, stderr=%q", err, stderr.String())
+		}
+		item := findHexomuxItem(t, stdout.Bytes())
+		if item.Formula != "hexomux" || item.Installed != "0.1.0" || item.Latest != "0.1.3" || item.Notify != versions.NotifyMinor {
+			t.Fatalf("hexomux json = %+v", item)
+		}
+		if !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("hexomux verdicts = update_available:%v notable:%v, want true/true", item.UpdateAvailable, item.Notable)
+		}
+	})
+
+	t.Run("managed absent with no system hexomux reports installed=none and update_available", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findHexomuxItem(t, stdout.Bytes())
+		if item.Installed != tmuxNoneInstalled || item.Latest != "0.1.3" || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("hexomux json = %+v, want installed=none, update_available=true, notable=true", item)
+		}
+	})
+
+	t.Run("managed behind patch bump under notify:minor is update_available=true notable=false", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedManagedHexomux(t, home, "0.1.2")
+		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findHexomuxItem(t, stdout.Bytes())
+		if item.Installed != "0.1.2" || item.Latest != "0.1.3" || !item.UpdateAvailable || item.Notable == nil || *item.Notable {
+			t.Fatalf("hexomux json = %+v, want 0.1.2 -> 0.1.3 update_available=true notable=false", item)
+		}
+	})
+
+	t.Run("managed current (0.1.3) reports up to date", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedManagedHexomux(t, home, "0.1.3")
+		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findHexomuxItem(t, stdout.Bytes())
+		if item.Installed != "0.1.3" || item.Latest != "0.1.3" || item.UpdateAvailable || item.Notable == nil || *item.Notable {
+			t.Fatalf("hexomux json = %+v, want up to date with notable=false", item)
+		}
+
+		stdout.Reset()
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
+			t.Fatalf("runCheckUpdates table err = %v", err)
+		}
+		if !strings.Contains(stdout.String(), "0.1.3") || !strings.Contains(stdout.String(), checkStatusUpToDate) {
+			t.Fatalf("expected up to date hexomux row:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("released backend falls back to GitHub redirect when manifest omits hexomux", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedManagedHexomux(t, home, "0.1.0")
+		checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
+		checkUpdatesRedirectServer(t, map[string]string{releases.HexomuxRepo: "v0.2.0"})
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
+			t.Fatalf("runCheckUpdates err = %v", err)
+		}
+		item := findHexomuxItem(t, stdout.Bytes())
+		if item.Installed != "0.1.0" || item.Latest != "0.2.0" || item.Notify != versions.NotifyMinor || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
+			t.Fatalf("hexomux fallback json = %+v", item)
+		}
+	})
+
+	t.Run("released backend degrades per-tool when manifest omits hexomux and fallback fails", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedManagedHexomux(t, home, "0.1.0")
+		checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
+			t.Fatalf("runCheckUpdates err = %v, want nil (per-tool degradation)", err)
+		}
+		if !strings.Contains(stdout.String(), "hexomux") || !strings.Contains(stdout.String(), checkStatusUnavailable) {
+			t.Fatalf("expected hexomux unavailable in table:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("github backend resolves managed hexomux without notify or notable", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedManagedHexomux(t, home, "0.1.0")
+		checkUpdatesRedirectServer(t, map[string]string{releases.HexomuxRepo: "v0.1.3"})
+		checkUpdatesManifestGuard(t)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceGithub, true); err != nil {
+			t.Fatalf("runCheckUpdates github err = %v", err)
+		}
+		item := findHexomuxItem(t, stdout.Bytes())
+		if item.Installed != "0.1.0" || item.Latest != "0.1.3" || !item.UpdateAvailable || item.Notify != "" || item.Notable != nil {
+			t.Fatalf("hexomux github json = %+v, want notify/notable omitted", item)
 		}
 	})
 }

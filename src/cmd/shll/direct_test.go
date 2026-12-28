@@ -80,6 +80,116 @@ func TestProbeTmuxStatus_SystemAndManaged(t *testing.T) {
 	}
 }
 
+func TestProbeHexomuxStatus(t *testing.T) {
+	seedHexomux := func(t *testing.T, home, ver string) {
+		t.Helper()
+		seedDirectInstall(t, home, releases.HexomuxBinaryName, ver, map[string]string{
+			releases.HexomuxBinaryName: "hexomux-" + ver,
+			releases.HexomuxDaemonName: "hexomuxd-" + ver,
+		}, releases.HexomuxSpec().Symlinks)
+	}
+
+	t.Run("absent when neither managed nor on PATH", func(t *testing.T) {
+		home := t.TempDir()
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		st := probeHexomuxStatus(context.Background(), home)
+		if st != (hexomuxStatus{}) {
+			t.Fatalf("got %+v, want zero hexomuxStatus", st)
+		}
+	})
+
+	t.Run("system PATH hexomux fallback", func(t *testing.T) {
+		home := t.TempDir()
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.HexomuxBinaryName {
+				return "/usr/local/bin/hexomux"
+			}
+			return ""
+		}
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == "/usr/local/bin/hexomux" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeHexomuxStatus(context.Background(), home)
+		if !st.Installed || st.Managed || !st.VersionOK || st.Version != "v0.1.0" || st.Source != releases.HexomuxSourceSystem || st.BinPath != "/usr/local/bin/hexomux" {
+			t.Fatalf("system hexomux status = %+v", st)
+		}
+	})
+
+	t.Run("managed preferred over system PATH", func(t *testing.T) {
+		home := t.TempDir()
+		seedHexomux(t, home, "0.1.3")
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.HexomuxBinaryName {
+				return "/usr/local/bin/hexomux"
+			}
+			return ""
+		}
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+			}
+			if req.Name == "/usr/local/bin/hexomux" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeHexomuxStatus(context.Background(), home)
+		if !st.Installed || !st.Managed || !st.DaemonPresent || !st.VersionOK || st.Version != "v0.1.3" || st.ManagedVersion != "0.1.3" || st.Source != releases.HexomuxSourceManaged || st.BinPath != managedBin {
+			t.Fatalf("managed hexomux status = %+v", st)
+		}
+	})
+
+	t.Run("broken managed --version reports Installed but not VersionOK or Managed", func(t *testing.T) {
+		home := t.TempDir()
+		seedHexomux(t, home, "0.1.3")
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{ExitCode: 1, Err: os.ErrInvalid}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeHexomuxStatus(context.Background(), home)
+		if !st.Installed || st.Managed || !st.DaemonPresent || st.VersionOK || st.Version != "" || st.ManagedVersion != "0.1.3" || st.Source != releases.HexomuxSourceManaged {
+			t.Fatalf("broken managed hexomux status = %+v", st)
+		}
+	})
+
+	t.Run("missing hexomuxd companion reports DaemonPresent=false and Managed=false", func(t *testing.T) {
+		home := t.TempDir()
+		seedHexomux(t, home, "0.1.3")
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
+			t.Fatal(err)
+		}
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeHexomuxStatus(context.Background(), home)
+		if !st.Installed || st.Managed || st.DaemonPresent || !st.VersionOK || st.Version != "v0.1.3" || st.ManagedVersion != "0.1.3" || st.Source != releases.HexomuxSourceManaged {
+			t.Fatalf("missing hexomuxd status = %+v", st)
+		}
+	})
+}
+
 func TestProbeTmuxFeatures(t *testing.T) {
 	t.Run("parses features and cleans temp socket dir", func(t *testing.T) {
 		var capturedSockDir string

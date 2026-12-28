@@ -1,0 +1,22 @@
+{"action":"enter","driver":"fab-new","event":"stage-transition","stage":"intake","ts":"2026-12-28T21:13:15Z"}
+{"args":"SHL-105 — GR6 · Wire hexomux into shll-cli managed roster (shll install/update/version/doctor)","cmd":"fab-new","event":"command","ts":"2026-12-28T21:13:15Z"}
+{"delta":"+4.9","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-28T21:14:55Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-28T21:15:04Z"}
+{"delta":"+0.0","event":"confidence","score":4.9,"trigger":"calc-score","ts":"2026-12-28T21:15:39Z"}
+{"action":"exit","duration_s":153,"event":"stage-transition","stage":"intake","state":"ready","ts":"2026-12-28T21:15:48Z"}
+{"cmd":"fab-fff","event":"command","ts":"2026-12-28T21:20:20Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2026-12-28T21:20:34Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"5e99c122","rung":"pane","stage":"apply","ts":"2026-12-28T21:22:45Z"}
+{"action":"done","event":"task","task":"T001","ts":"2026-12-28T21:24:23Z"}
+{"action":"done","event":"task","task":"T002","ts":"2026-12-28T21:25:07Z"}
+{"action":"done","event":"task","task":"T003","ts":"2026-12-28T21:26:44Z"}
+{"action":"done","event":"task","task":"T004","ts":"2026-12-28T21:27:46Z"}
+{"action":"done","event":"task","task":"T005","ts":"2026-12-28T21:28:11Z"}
+{"action":"done","event":"task","task":"T006","ts":"2026-12-28T21:28:58Z"}
+{"action":"done","event":"task","task":"T007","ts":"2026-12-28T21:29:22Z"}
+{"action":"done","event":"task","task":"T008","ts":"2026-12-28T21:30:01Z"}
+{"action":"done","event":"task","task":"T009","ts":"2026-12-28T21:30:25Z"}
+{"action":"done","event":"task","task":"T010","ts":"2026-12-28T21:30:51Z"}
+{"action":"end","cli":"pi","duration_s":490,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"5e99c122","rung":"pane","stage":"apply","state":"done","ts":"2026-12-28T21:30:55Z"}
+{"action":"exit","driver":"fab-fff","duration_s":641,"event":"stage-transition","stage":"apply","state":"done","ts":"2026-12-28T21:31:15Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2026-12-28T21:31:15Z"}
