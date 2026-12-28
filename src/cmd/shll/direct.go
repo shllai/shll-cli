@@ -171,9 +171,7 @@ func probeHexomuxStatus(ctx context.Context, home string) hexomuxStatus {
 }
 
 func probeHexomuxVersion(ctx context.Context, binPath string) (string, bool) {
-	subCtx, cancel := context.WithTimeout(ctx, versionTimeout)
-	out, err := proc.Run(subCtx, binPath, "--version")
-	cancel()
+	out, err := probeVersionByName(ctx, binPath)
 	if err != nil {
 		return "", false
 	}

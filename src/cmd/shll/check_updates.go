@@ -331,38 +331,41 @@ func resolveTmuxTarget(ctx context.Context, home string, tgt checkTarget, source
 		isTmux:      true,
 	}
 	row.installed, row.tmuxManaged = probeTmuxCheckInstalled(ctx, home)
+	resolveDirectEngineLatest(ctx, &row, tgt, source, manifest, normalizeTmuxTag)
+	return row
+}
 
+func resolveDirectEngineLatest(ctx context.Context, row *checkUpdateRow, tgt checkTarget, source string, manifest versions.Manifest, normalize func(string) string) {
 	switch source {
 	case sourceReleased:
 		if mt, ok := manifestEntry(manifest, tgt); ok {
 			row.inManifest = true
-			row.latest = normalizeTmuxTag(mt.Latest)
+			row.latest = normalize(mt.Latest)
 			row.notify = mt.Notify
 			if row.notify == "" {
 				row.notify = versions.NotifyMinor
 			}
-			break
+			return
 		}
 		// Fallback for older deployed versions.json manifests that do not yet
-		// publish a "tmux" row: resolve via the zero-quota /releases/latest
-		// redirect so check-updates surfaces managed tmux immediately.
+		// publish this managed engine row: resolve via the zero-quota
+		// /releases/latest redirect so check-updates surfaces it immediately.
 		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
 		if err != nil {
 			row.fetchFailed = true
-			break
+			return
 		}
 		row.inManifest = true
-		row.latest = normalizeTmuxTag(latest)
+		row.latest = normalize(latest)
 		row.notify = versions.NotifyMinor
 	case sourceGithub:
 		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
 		if err != nil {
 			row.fetchFailed = true
-			break
+			return
 		}
-		row.latest = normalizeTmuxTag(latest)
+		row.latest = normalize(latest)
 	}
-	return row
 }
 
 func probeTmuxCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
@@ -398,34 +401,7 @@ func resolveHexomuxTarget(ctx context.Context, home string, tgt checkTarget, sou
 		isHexomux:   true,
 	}
 	row.installed, row.hexomuxManaged = probeHexomuxCheckInstalled(ctx, home)
-
-	switch source {
-	case sourceReleased:
-		if mt, ok := manifestEntry(manifest, tgt); ok {
-			row.inManifest = true
-			row.latest = changelog.NormalizeVer(mt.Latest)
-			row.notify = mt.Notify
-			if row.notify == "" {
-				row.notify = versions.NotifyMinor
-			}
-			break
-		}
-		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
-		if err != nil {
-			row.fetchFailed = true
-			break
-		}
-		row.inManifest = true
-		row.latest = changelog.NormalizeVer(latest)
-		row.notify = versions.NotifyMinor
-	case sourceGithub:
-		latest, err := versions.LatestGitHubTag(ctx, tgt.repo)
-		if err != nil {
-			row.fetchFailed = true
-			break
-		}
-		row.latest = changelog.NormalizeVer(latest)
-	}
+	resolveDirectEngineLatest(ctx, &row, tgt, source, manifest, changelog.NormalizeVer)
 	return row
 }
 

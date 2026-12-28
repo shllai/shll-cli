@@ -241,14 +241,7 @@ func collectDirectUninstallTargets(home string) []uninstallTarget {
 	}
 
 	hexomuxBins := []string{releases.HexomuxBinaryName, releases.HexomuxDaemonName}
-	if ver, ok := releases.HexomuxInstalled(home); ok {
-		targets = append(targets, uninstallTarget{
-			tool:     Tool{Name: releases.HexomuxBinaryName},
-			version:  ver,
-			symlinks: hexomuxBins,
-			isDirect: true,
-		})
-	} else if ver, ok := releases.InstalledVersion(home, releases.HexomuxBinaryName, releases.HexomuxBinaryName); ok {
+	if ver, ok := releases.InstalledVersion(home, releases.HexomuxBinaryName, releases.HexomuxBinaryName); ok {
 		targets = append(targets, uninstallTarget{
 			tool:     Tool{Name: releases.HexomuxBinaryName},
 			version:  ver,

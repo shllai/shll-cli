@@ -116,21 +116,21 @@ Managed `shllai/hexomux` SHALL be wired consistently into every sibling managed-
 
 ### Phase 2: Core Implementation
 
-- [x] T002 Add `hexomuxStatus` and `probeHexomuxStatus(ctx, home)` in `src/cmd/shll/direct.go` (managed-first with dual-binary + `hexomux --version` check via `internal/proc`, system `PATH` fallback) and unit tests in `src/cmd/shll/direct_test.go` <!-- R3, R4 -->
-- [x] T003 Wire managed `shllai/hexomux` into `src/cmd/shll/install.go` (unconditional install when `!hexomuxSt.Managed`, `--dry-run` preview, `Long` help) and update/add tests in `src/cmd/shll/install_test.go` <!-- R5 -->
-- [x] T004 Wire managed `shllai/hexomux` into `src/cmd/shll/update.go` (bare `shll update` parallel resolution/swap, SemVer comparison, live-safe no-kill/no-`PostUpdate`/no-`--allow-major`, `What changed:` digest, `isAgentRelevantTool` exclusion, `Long` help) and add unit + real-process live-safe upgrade integration tests in `src/cmd/shll/update_test.go` <!-- R6 -->
+- [x] T002 Add `hexomuxStatus` and `probeHexomuxStatus(ctx, home)` in `src/cmd/shll/direct.go` (managed-first with dual-binary + `hexomux --version` check via `internal/proc`, system `PATH` fallback) and unit tests in `src/cmd/shll/direct_test.go` <!-- R3, R4 --> <!-- rework: reuse probeVersionByName(ctx, binPath) in probeHexomuxVersion instead of duplicating versionTimeout + proc.Run -->
+- [x] T003 Wire managed `shllai/hexomux` into `src/cmd/shll/install.go` (unconditional install when `!hexomuxSt.Managed`, `--dry-run` preview, `Long` help) and update/add tests in `src/cmd/shll/install_test.go` <!-- R5 --> <!-- rework: restore "hexokit" in TestInstall_DirectBrewFreeFreshInstall symlink loop -->
+- [x] T004 Wire managed `shllai/hexomux` into `src/cmd/shll/update.go` (bare `shll update` parallel resolution/swap, SemVer comparison, live-safe no-kill/no-`PostUpdate`/no-`--allow-major`, `What changed:` digest, `isAgentRelevantTool` exclusion, `Long` help) and add unit + real-process live-safe upgrade integration tests in `src/cmd/shll/update_test.go` <!-- R6 --> <!-- rework: remove unused isHexomux field from updateDirectTarget -->
 - [x] T005 [P] Add `hexomux` row to `shll version` in `src/cmd/shll/version.go` (`hexomux --version` bounded by `versionTimeout`, `normalizeVersion`, `not installed` fallback) and update/add tests in `src/cmd/shll/version_test.go` <!-- R7 -->
 - [x] T006 [P] Add `evaluateHexomux(ctx, home)` to `shll doctor` in `src/cmd/shll/doctor.go` (text + `--json`, `anyFail`, `Long` help) and update/add tests in `src/cmd/shll/doctor_test.go` <!-- R8 -->
 
 ### Phase 3: Integration & Sibling Managed Surfaces
 
-- [x] T007 [P] Wire managed `hexomux` removal (`libexec/hexomux/` + `bin/hexomux` + `bin/hexomuxd`) into `src/cmd/shll/uninstall.go` (`collectDirectUninstallTargets`, `Long` help) and add tests in `src/cmd/shll/uninstall_test.go` <!-- R9 -->
-- [x] T008 [P] Wire managed `hexomux` target into `src/cmd/shll/check_updates.go` (`checkUpdateTargets`, `resolveHexomuxTarget`, `rowUpdateAvailable`, `rowNotable`) and update/add tests in `src/cmd/shll/check_updates_test.go` <!-- R9 -->
+- [x] T007 [P] Wire managed `hexomux` removal (`libexec/hexomux/` + `bin/hexomux` + `bin/hexomuxd`) into `src/cmd/shll/uninstall.go` (`collectDirectUninstallTargets`, `Long` help) and add tests in `src/cmd/shll/uninstall_test.go` <!-- R9 --> <!-- rework: drop redundant HexomuxInstalled branch in collectDirectUninstallTargets -->
+- [x] T008 [P] Wire managed `hexomux` target into `src/cmd/shll/check_updates.go` (`checkUpdateTargets`, `resolveHexomuxTarget`, `rowUpdateAvailable`, `rowNotable`) and update/add tests in `src/cmd/shll/check_updates_test.go` <!-- R9 --> <!-- rework: extract shared helper for resolveTmuxTarget and resolveHexomuxTarget manifest/GitHub-fallback resolution switch -->
 - [x] T009 [P] Add `"hexomux": { "notify": "minor" }` to `versions-policy.json` and update `site/build.test.mjs`; update `docs/site/standards/install-composition.md` to document managed `shllai/hexomux` and run `./scripts/sync-standards.sh` to sync `src/cmd/shll/standards/install-composition.md` <!-- R9 -->
 
 ### Phase 4: Verification
 
-- [x] T010 Run full test suites (`./scripts/test.sh` and `node --test site/build.test.mjs`), verify `TestCmdShllNoNetHTTP`, `TestRosterOrder`, `TestStandardsEmbedMatchesCanonical`, and all existing/new tests pass cleanly <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9 -->
+- [x] T010 Run full test suites (`./scripts/test.sh` and `node --test site/build.test.mjs`), verify `TestCmdShllNoNetHTTP`, `TestRosterOrder`, `TestStandardsEmbedMatchesCanonical`, and all existing/new tests pass cleanly <!-- R1, R2, R3, R4, R5, R6, R7, R8, R9 --> <!-- rework: re-verify full test suite after rework fixes -->
 
 ## Execution Order
 
@@ -143,46 +143,50 @@ Managed `shllai/hexomux` SHALL be wired consistently into every sibling managed-
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/releases/hexomux.go` defines `HexomuxSpec()` and named constants targeting `shllai/hexomux` with `hexomux-{version}-{os}-{arch}.tar.gz` and dual binaries/symlinks (`hexomux`, `hexomuxd`) across `darwin/{amd64,arm64}` and `linux/{amd64,arm64}`
-- [ ] A-002 R2: `VerifyAndInstall` with `HexomuxSpec()` verifies SHA-256 against `checksums.txt`, extracts both binaries into `<home>/libexec/hexomux/<ver>/`, flips `libexec/hexomux/current`, and atomically symlinks both `bin/hexomux` and `bin/hexomuxd`
-- [ ] A-003 R3: `HexomuxInstalled` returns `true` only when `libexec/hexomux/current` resolves to a valid `<ver>` containing both `hexomux` and `hexomuxd` files and both `bin/hexomux` and `bin/hexomuxd` exist
-- [ ] A-004 R4: `probeHexomuxStatus` probes managed `hexomux` first (`shll-managed`) and falls back to non-managed `PATH` (`system`), invoking `<bin> --version` strictly through `internal/proc` under `versionTimeout`
-- [ ] A-005 R5: `shll install` installs managed `shllai/hexomux` unconditionally when `!hexomuxSt.Managed` (including over system `hexomux` or missing `hexomuxd`), previews it under `--dry-run`, and is idempotent on re-run
-- [ ] A-006 R6: Bare `shll update` installs/upgrades managed `shllai/hexomux` when missing or newer, skips when current, records changes in `What changed:`, excludes `hexomux` from `isAgentRelevantTool`, keeps `validTargets()` unchanged, and never kills/signals running `hexomuxd` processes
-- [ ] A-007 R7: `shll version` prints a `hexomux` row via `hexomux --version` (bounded by 2s `versionTimeout`), normalized (`vX.Y.Z`) or `not installed` on failure/timeout
-- [ ] A-008 R8: `shll doctor` appends `evaluateHexomux` after `evaluateTmux` in text and `--json` (`len(Roster)+3` items), reporting `OK` with `source` when healthy and `FAIL` (exit 1) when missing, unreportable, or missing `hexomuxd`
-- [ ] A-009 R9: `shll uninstall` removes `libexec/hexomux/` and both `bin/hexomux` and `bin/hexomuxd`; `shll check-updates` surfaces `hexomux` on both `--source released` and `--source github`; `versions-policy.json` includes `hexomux`; `docs/site/standards/install-composition.md` and `src/cmd/shll/standards/install-composition.md` are updated and byte-identical
+- [x] A-001 R1: `src/internal/releases/hexomux.go` defines `HexomuxSpec()` and named constants targeting `shllai/hexomux` with `hexomux-{version}-{os}-{arch}.tar.gz` and dual binaries/symlinks (`hexomux`, `hexomuxd`) across `darwin/{amd64,arm64}` and `linux/{amd64,arm64}`
+- [x] A-002 R2: `VerifyAndInstall` with `HexomuxSpec()` verifies SHA-256 against `checksums.txt`, extracts both binaries into `<home>/libexec/hexomux/<ver>/`, flips `libexec/hexomux/current`, and atomically symlinks both `bin/hexomux` and `bin/hexomuxd`
+- [x] A-003 R3: `HexomuxInstalled` returns `true` only when `libexec/hexomux/current` resolves to a valid `<ver>` containing both `hexomux` and `hexomuxd` files and both `bin/hexomux` and `bin/hexomuxd` exist
+- [x] A-004 R4: `probeHexomuxStatus` probes managed `hexomux` first (`shll-managed`) and falls back to non-managed `PATH` (`system`), invoking `<bin> --version` strictly through `internal/proc` under `versionTimeout`
+- [x] A-005 R5: `shll install` installs managed `shllai/hexomux` unconditionally when `!hexomuxSt.Managed` (including over system `hexomux` or missing `hexomuxd`), previews it under `--dry-run`, and is idempotent on re-run
+- [x] A-006 R6: Bare `shll update` installs/upgrades managed `shllai/hexomux` when missing or newer, skips when current, records changes in `What changed:`, excludes `hexomux` from `isAgentRelevantTool`, keeps `validTargets()` unchanged, and never kills/signals running `hexomuxd` processes
+- [x] A-007 R7: `shll version` prints a `hexomux` row via `hexomux --version` (bounded by 2s `versionTimeout`), normalized (`vX.Y.Z`) or `not installed` on failure/timeout
+- [x] A-008 R8: `shll doctor` appends `evaluateHexomux` after `evaluateTmux` in text and `--json` (`len(Roster)+3` items), reporting `OK` with `source` when healthy and `FAIL` (exit 1) when missing, unreportable, or missing `hexomuxd`
+- [x] A-009 R9: `shll uninstall` removes `libexec/hexomux/` and both `bin/hexomux` and `bin/hexomuxd`; `shll check-updates` surfaces `hexomux` on both `--source released` and `--source github`; `versions-policy.json` includes `hexomux`; `docs/site/standards/install-composition.md` and `src/cmd/shll/standards/install-composition.md` are updated and byte-identical
 
 ### Scenario Coverage
 
-- [ ] A-010 R2: Unit test verifies fail-closed checksum mismatch, missing `checksums.txt`, and missing `hexomuxd` in archive leave prior managed `hexomux` install untouched
-- [ ] A-011 R6: Integration test spawns a live child process from `<home>/bin/hexomuxd` (`0.1.0`), runs `shll update` to swap to `0.1.3`, and confirms the running process remains alive while `bin/hexomux` and `bin/hexomuxd` point to `0.1.3`
-- [ ] A-012 R7: Unit tests verify `shll version` normalizes `hexomux version v0.1.3` to `v0.1.3` and prints `not installed` when `hexomux` is absent or exceeds `versionTimeout`
-- [ ] A-013 R8: Unit tests verify `shll doctor` (text and `--json`) for managed OK, system OK, missing FAIL, unreportable FAIL, and missing `hexomuxd` FAIL
+- [x] A-010 R2: Unit test verifies fail-closed checksum mismatch, missing `checksums.txt`, and missing `hexomuxd` in archive leave prior managed `hexomux` install untouched
+- [x] A-011 R6: Integration test spawns a live child process from `<home>/bin/hexomuxd` (`0.1.0`), runs `shll update` to swap to `0.1.3`, and confirms the running process remains alive while `bin/hexomux` and `bin/hexomuxd` point to `0.1.3`
+- [x] A-012 R7: Unit tests verify `shll version` normalizes `hexomux version v0.1.3` to `v0.1.3` and prints `not installed` when `hexomux` is absent or exceeds `versionTimeout`
+- [x] A-013 R8: Unit tests verify `shll doctor` (text and `--json`) for managed OK, system OK, missing FAIL, unreportable FAIL, and missing `hexomuxd` FAIL
 
 ### Edge Cases & Error Handling
 
-- [ ] A-014 R3: Partial managed install (e.g., `bin/hexomux` present but `hexomuxd` binary or symlink removed) is detected as incomplete by `probeHexomuxStatus`, repaired by `shll install`/`shll update`, and flagged `FAIL` by `shll doctor`
-- [ ] A-015 R9: `shll check-updates --source released` falls back cleanly to `versions.LatestGitHubTag` when an older deployed `versions.json` lacks a `"hexomux"` entry, and degrades per-tool without failing the exit code if that fallback fails
+- [x] A-014 R3: Partial managed install (e.g., `bin/hexomux` present but `hexomuxd` binary or symlink removed) is detected as incomplete by `probeHexomuxStatus`, repaired by `shll install`/`shll update`, and flagged `FAIL` by `shll doctor`
+- [x] A-015 R9: `shll check-updates --source released` falls back cleanly to `versions.LatestGitHubTag` when an older deployed `versions.json` lacks a `"hexomux"` entry, and degrades per-tool without failing the exit code if that fallback fails
 
 ### Code Quality
 
-- [ ] A-016 Pattern consistency: New code mirrors managed `shllai/tmux` conventions (`internal/releases/tmux.go`, `direct.go`, `doctor.go`, `check_updates.go`) and surrounding Go style
-- [ ] A-017 No unnecessary duplication: Existing `internal/releases` download/verification/extraction/atomic-swap and `version.go` `probeVersionByName`/`normalizeVersion` helpers are reused
-- [ ] A-018 Named constants: All repo slugs, binary names, tarball patterns, source labels, and suggestion format strings live in named constants (no magic strings or numbers)
-- [ ] A-019 Focused functions: New functions stay small and readable without god functions (>50 lines without clear reason)
-- [ ] A-020 Subprocess & HTTP isolation: All subprocess calls in `src/cmd/shll/` route through `internal/proc` (no raw `os/exec`) and zero `net/http` imports appear in non-test `src/cmd/shll/*.go` (`TestCmdShllNoNetHTTP` passes)
-- [ ] A-021 Full test suites green: `./scripts/test.sh` and `node --test site/build.test.mjs` pass with zero failures
+- [x] A-016 Pattern consistency: New code mirrors managed `shllai/tmux` conventions (`internal/releases/tmux.go`, `direct.go`, `doctor.go`, `check_updates.go`) and surrounding Go style
+- [x] A-017 No unnecessary duplication: Existing `internal/releases` download/verification/extraction/atomic-swap and `version.go` `probeVersionByName`/`normalizeVersion` helpers are reused
+- [x] A-018 Named constants: All repo slugs, binary names, tarball patterns, source labels, and suggestion format strings live in named constants (no magic strings or numbers)
+- [x] A-019 Focused functions: New functions stay small and readable without god functions (>50 lines without clear reason)
+- [x] A-020 Subprocess & HTTP isolation: All subprocess calls in `src/cmd/shll/` route through `internal/proc` (no raw `os/exec`) and zero `net/http` imports appear in non-test `src/cmd/shll/*.go` (`TestCmdShllNoNetHTTP` passes)
+- [x] A-021 Full test suites green: `./scripts/test.sh` and `node --test site/build.test.mjs` pass with zero failures
 
 ### Security
 
-- [ ] A-022 R2: Checksum verification fails closed (constant-time SHA-256 comparison before extraction/swap), archive extraction blocks path traversal and escaping symlinks, and no shell strings are used in subprocess invocations (Constitution I)
+- [x] A-022 R2: Checksum verification fails closed (constant-time SHA-256 comparison before extraction/swap), archive extraction blocks path traversal and escaping symlinks, and no shell strings are used in subprocess invocations (Constitution I)
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+None — this change adds new functionality without making existing code redundant.
 
 ## Assumptions
 

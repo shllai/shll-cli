@@ -273,7 +273,7 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 	}
 
 	// Verify all 7 direct tools + tmux + hexomux + symlinks exist under SHLL_HOME.
-	for _, name := range []string{"tmux", "hexomux", "hexomuxd", "xk", "rk", "run-kit", "fab", "fab-kit", "gig", "wt", "idea", "tu", "hop"} {
+	for _, name := range []string{"tmux", "hexomux", "hexomuxd", "hexokit", "xk", "rk", "run-kit", "fab", "fab-kit", "gig", "wt", "idea", "tu", "hop"} {
 		if _, err := os.Lstat(filepath.Join(releases.BinDir(home), name)); err != nil {
 			t.Errorf("missing bin/%s symlink: %v", name, err)
 		}

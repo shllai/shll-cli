@@ -152,7 +152,6 @@ type updateDirectTarget struct {
 	fromBrew   bool
 	isSelf     bool
 	isTmux     bool
-	isHexomux  bool
 	resolved   releases.ResolvedRelease
 	resolveErr error
 	needsSwap  bool
@@ -226,7 +225,6 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			label:     releases.HexomuxBinaryName,
 			beforeVer: changelog.NormalizeVer(hexomuxSt.ManagedVersion),
 			hasDirect: hexomuxSt.Managed,
-			isHexomux: true,
 		})
 	}
 
