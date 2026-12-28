@@ -21,7 +21,7 @@ tu          v0.1.0
 hop         v0.1.0
 ```
 
-- Exactly **9 rows**: one for `shll`, then one per roster tool in roster order (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop` — importance-descending with dependency adjacency, t26g). `version` output is order-agnostic in test (assertions are index-paired to `Roster`, so reorder moves expected and actual in lockstep); only this example's ordering reflects the slice. The `hexokit` row displays `hexokit` regardless of whether the primary `hexokit --version` probe or a legacy `rk --version` / `run-kit --version` fallback succeeded (see [The legacy-name PATH-probe fallback](#the-legacy-name-path-probe-fallback)). The `rk-desktop` row's value comes from the delegated `rk desktop status` probe's `Installed:` line, fed through the same `normalizeVersion` pipeline as every other row (see [The shared install probe](#the-shared-install-probe)). See [cli/commands](/cli/commands.md#hardcoded-tool-roster).
+- **Exactly `len(Roster)+2` rows** (`10` rows total): one for `shll`, then one per roster tool in roster order (`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop` — importance-descending with dependency adjacency, t26g), followed by a `hexomux` row (3bbb). `version` output is order-agnostic in test (assertions are index-paired to `Roster`, so reorder moves expected and actual in lockstep); only this example's ordering reflects the slice. The `hexokit` row displays `hexokit` regardless of whether the primary `hexokit --version` probe or a legacy `rk --version` / `run-kit --version` fallback succeeded (see [The legacy-name PATH-probe fallback](#the-legacy-name-path-probe-fallback)). The `rk-desktop` row's value comes from the delegated `rk desktop status` probe's `Installed:` line, fed through the same `normalizeVersion` pipeline as every other row (see [The shared install probe](#the-shared-install-probe)). See [cli/commands](/cli/commands.md#hardcoded-tool-roster).
 - Column-aligned via `text/tabwriter` (`src/cmd/shll/version.go:57`) — minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
 - When a row's probed output (`--version` stdout, or the delegated probe's synthetic `<Name> version <value>` line) contains a SemVer-shaped token, the row is normalized to a `v`-prefixed token (e.g. `v1.9.4`). When no such token is present, the row falls through the prefix-strip and raw-passthrough branches and may emit a non-`v` string (e.g. `dev`, or an unparseable banner verbatim) — see the `normalizeVersion` pipeline below for the full contract.
 - **Plain text only.** No ANSI escapes, no JSON, no colors. The output is meant to paste cleanly into bug reports.
@@ -33,7 +33,8 @@ hop         v0.1.0
 1. Construct a `tabwriter.Writer` over stdout.
 2. Write `shll\t<normalizeVersion(version)>\n` first, where `version` is the package-level variable (see Ldflags injection below). The shll row goes through the same normalizer as roster rows, so the column is uniform.
 3. For each tool in `Roster` (in order), write `<tool.Name>\t<toolVersion(ctx, tool)>\n`.
-4. `w.Flush()` — propagates any write error up.
+4. Append `hexomux\t<hexomuxVersion(ctx)>\n`, where `hexomuxVersion(ctx)` calls `probeVersionByName(ctx, releases.HexomuxBinaryName)` (`hexomux --version` under `versionTimeout`), normalizes stdout via `normalizeVersion`, and returns `notInstalledLabel` on any error, timeout, or empty result (3bbb).
+5. `w.Flush()` — propagates any write error up.
 
 `toolVersion(ctx, tool)` (`src/cmd/shll/version.go:208`) is the per-tool resolver:
 
@@ -129,7 +130,8 @@ Properties (Design Decision #5):
 
 Integration scenarios:
 
-- `TestVersion_AllInstalled` — `1 + len(Roster)` rows in roster order, column-aligned, normalized values.
+- `TestVersion_AllInstalled` — `2 + len(Roster)` rows (`shll`, roster in order, `hexomux`), column-aligned, normalized values.
+- `TestVersion_HexomuxRowCases` — `hexomux` row normalization (`hexomux version v0.1.3` → `v0.1.3`), missing binary → `not installed`, timeout → `not installed`, empty output → `not installed`.
 - `TestVersion_SomeMissing` — `idea` not installed → row reads `idea  not installed`.
 - `TestVersion_LdflagsInjection` — overrides `version` package var → `shll` row reflects it (after normalization).
 - `TestVersion_DefaultDev` — leaves `version` at `"dev"` → `shll` row reads `dev`.

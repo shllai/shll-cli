@@ -1,10 +1,10 @@
 ---
 type: memory
-description: "`shll install` — Brew-free parallel GitHub Release install and repair into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, unconditional managed `shllai/tmux` provisioning, delegated `rk-desktop` install with macOS-only and headless Linux skips, `--dry-run`, and automatic shell and agent setup."
+description: "`shll install` — Brew-free parallel GitHub Release install and repair into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, unconditional managed `shllai/tmux` and `shllai/hexomux` provisioning, delegated `rk-desktop` install with macOS-only and headless Linux skips, `--dry-run`, and automatic shell and agent setup."
 ---
 # cli/install
 
-`shll install` installs or repairs the whole toolkit directly from GitHub Releases without Homebrew or `sudo`. It provisions custom `shllai/tmux` unconditionally into `<shll-home>/libexec/tmux/<ver>/` + `bin/tmux`, downloads and SHA256-verifies missing direct roster tools in parallel, delegates `rk-desktop` to `rk desktop install`, and runs post-install shell and agent wiring.
+`shll install` installs or repairs the whole toolkit directly from GitHub Releases without Homebrew or `sudo`. It provisions custom `shllai/tmux` (`<shll-home>/libexec/tmux/<ver>/` + `bin/tmux`) and managed `shllai/hexomux` (`<shll-home>/libexec/hexomux/<ver>/` + `bin/hexomux`, `bin/hexomuxd`) unconditionally, downloads and SHA256-verifies missing direct roster tools in parallel, delegates `rk-desktop` to `rk desktop install`, and runs post-install shell and agent wiring.
 
 Source: `src/cmd/shll/install.go`, shared helpers in `src/cmd/shll/direct.go`, and the release engine in [`internal/releases`](/internal/releases.md).
 
@@ -22,14 +22,15 @@ curl -fsSL https://shll.ai/install | sh -s -- --no-agent-setup
 `runInstall(ctx, env, stdout, stderr, dryRun, noTrust, noShellSetup, noAgentSetup, args)`:
 
 1. **Validate arguments and resolve root.** Positional arguments fail before any probe with `shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'` (`errSilent`, exit 1). `--no-trust` is accepted as a compatibility no-op. Resolves `<shll-home>` via `releases.ManagedHomeWithEnv(env)` and prints `shll — already present / self-managed` (`shllSelfInstallNote`) to stdout.
-2. **Probe `tmux` and roster.**
+2. **Probe `tmux`, `hexomux`, and roster.**
    - `probeTmuxStatus(ctx, home)` checks `<home>/libexec/tmux/current/tmux` first and falls back to non-managed `tmux` on `PATH`; `needsTmux := !tmuxSt.Managed` adds `releases.TmuxSpec()` (`shllai/tmux`) unconditionally whenever managed `tmux` is absent (even when stock system `tmux >= 3.8` exists on `PATH`, so `hexokit_features` are always available).
+   - `probeHexomuxStatus(ctx, home)` checks `<home>/libexec/hexomux/current` (requiring both `hexomux` and `hexomuxd` binaries and `bin/` symlinks plus passing `hexomux --version`) before non-managed `hexomux` on `PATH`; `needsHexomux := !hexomuxSt.Managed` adds `releases.HexomuxSpec()` (`shllai/hexomux`) unconditionally whenever managed `hexomux` (+ `hexomuxd`) is absent, broken, or system-only (3bbb).
    - Each `directManaged()` roster tool is checked via `isDirectToolInstalled(ctx, home, t)` (`libexec/<tool>/current` or `<tool> --version` on `PATH`).
    - Delegated `rk-desktop` probes via `delegatedInstallStateForHome(ctx, home, t)` (`<home>/bin/rk desktop status` if present, else `rk desktop status`). If `hexokit` is missing and `rk` is not yet on `PATH`, `rk-desktop` is deferred to re-probe after the direct phase installs `hexokit`. Platform (`rk desktop is macOS-only`) or headless Linux (`requires a graphical display on Linux`) refusals emit `note: rk-desktop skipped — ...` and never fail the run.
 3. **Short-circuit when nothing is missing.** Prints `All shll tools already installed.` and (when `!dryRun`) runs `runPostInstallSetup` before returning `nil`.
-4. **Dry-run preview (`--dry-run`).** Prints `Would install N tools:` with aligned rows (`download <tarball>` for direct tools, `download tmux-<latest>-<os>-<arch>.tar.gz (shllai/tmux)` via `PlatformVersionTarball` with the `<latest>` placeholder for `tmux`, `rk desktop install` for `rk-desktop`) with zero disk, network, or setup writes. (6sn4)
+4. **Dry-run preview (`--dry-run`).** Prints `Would install N tools:` with aligned rows (`download <tarball>` for direct tools, `download tmux-<latest>-<os>-<arch>.tar.gz (shllai/tmux)` and `download hexomux-<latest>-<os>-<arch>.tar.gz (shllai/hexomux)` via `PlatformVersionTarball` with `<latest>` for `tmux`/`hexomux`, `rk desktop install` for `rk-desktop`) with zero disk, network, or setup writes. (6sn4, 3bbb)
 5. **Parallel direct install + delegated phase.**
-   - Direct requests (`tmux` + missing roster tools) execute concurrently via `releases.InstallAll` (bounded concurrency 4, fail-closed SHA256 verification, atomic `rename(2)` swaps into `libexec/<tool>/current` and `bin/`). Per-tool headers (`▸ [N/M]` / `==> [N/M]`) and determinate OSC 9;4 progress on stderr report outcomes in roster order.
+   - Direct requests (`tmux`, `hexomux`, and missing roster tools) execute concurrently via `releases.InstallAll` (bounded concurrency 4, fail-closed SHA256 verification, atomic `rename(2)` swaps into `libexec/<tool>/current` and `bin/`). Per-tool headers (`▸ [N/M]` / `==> [N/M]`) and determinate OSC 9;4 progress on stderr report outcomes in roster order.
    - Delegated tools re-probe after `hexokit` lands, then invoke `resolveDelegatedArgv(home, t.Install)` via `runStreamedChild`.
 6. **Summary tail & post-install setup.** Prints `printSummaryTail` (`Done — N of M tools succeeded in <dur>.` or `X succeeded, Y failed in <dur> — see above.`), then runs `runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)` regardless of `anyFailed`. Returns `errSilent` (exit 1) if any tool install failed, else `nil`.
 

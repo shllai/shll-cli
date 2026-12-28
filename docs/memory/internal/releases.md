@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "`internal/releases` — shll's isolated direct GitHub Release engine: managed directory layout (`SHLL_HOME` / XDG), bounded same-host redirect `/releases/latest` resolution (`LatestTag`), fail-closed SHA256 verification via `checksums.txt`/`SHA256SUMS`, bounded retries, pure-Go tar.gz extraction, atomic symlink swaps, concurrency-4 worker pool, and `shllai/tmux` metadata."
+description: "`internal/releases` — shll's isolated direct GitHub Release engine: managed directory layout (`SHLL_HOME` / XDG), bounded same-host redirect `/releases/latest` resolution (`LatestTag`), fail-closed SHA256 verification via `checksums.txt`/`SHA256SUMS`, bounded retries, pure-Go tar.gz extraction, atomic symlink swaps, concurrency-4 worker pool, and managed `shllai/tmux` and `shllai/hexomux` specs."
 ---
 # internal/releases
 
 **Domain**: internal
 
-Direct GitHub Release installation engine in `src/internal/releases/` (`layout.go`, `extract.go`, `releases.go`, `tmux.go`). Isolates all direct-download `net/http` usage out of `src/cmd/shll/` (Constitution I / `TestCmdShllNoNetHTTP`) and derives installed state directly from on-disk symlinks with zero database or state cache (Constitution II).
+Direct GitHub Release installation engine in `src/internal/releases/` (`layout.go`, `extract.go`, `releases.go`, `tmux.go`, `hexomux.go`). Isolates all direct-download `net/http` usage out of `src/cmd/shll/` (Constitution I / `TestCmdShllNoNetHTTP`) and derives installed state directly from on-disk symlinks with zero database or state cache (Constitution II).
 
 ## Managed layout (`layout.go`)
 
@@ -44,6 +44,12 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 - `ParseTmuxVersion`, `MeetsTmuxFloor`, `TmuxVersionMeetsFloor`, and `TmuxSocketVersionMeetsFloor` parse `tmux -V` (`tmux 3.8a`, `tmux 3.8a-hk1`) and `display-message -p '#{version}'` (`3.5a`, `3.8a-hk1`, `next-3.9`) outputs against the `>= 3.8` floor.
 - `CompareTmuxVersion(a, b)` compares `<major>.<minor><letter>[-hk<N>]` (stripping optional leading `v` or `next-`) numerically by major, minor, letter suffix, and optional `-hkN` patch integer (`0` when absent), ordering `3.8 < 3.8a < 3.8a-hk1 < 3.8a-hk2 < 3.8a-hk10 < 3.8b-hk1 < 3.9-hk1`.
 
+## Managed `hexomux` (`hexomux.go`)
+
+- Constants: `HexomuxRepo = "hexomux"`, `HexomuxTarballPattern = "hexomux-{version}-{os}-{arch}.tar.gz"`, `HexomuxBinaryName = "hexomux"`, `HexomuxDaemonName = "hexomuxd"`, `HexomuxSourceSystem = TmuxSourceSystem` (`"system"`), `HexomuxSourceManaged = TmuxSourceManaged` (`"shll-managed"`).
+- `HexomuxSpec()` returns the `ToolSpec` targeting `shllai/hexomux` `/releases/latest` (`Tag: ""`) across `darwin/{amd64,arm64}` and `linux/{amd64,arm64}` with `TarballPattern: "hexomux-{version}-{os}-{arch}.tar.gz"`, declaring both `hexomux` and `hexomuxd` in `Binaries` and `Symlinks` (`bin/hexomux` and `bin/hexomuxd` pointing to `../libexec/hexomux/current/<bin>`).
+- `HexomuxInstalled(home)` verifies `<home>/libexec/hexomux/current` resolves to a valid `<ver>`, both `hexomux` and `hexomuxd` exist as regular files under `<home>/libexec/hexomux/<ver>/`, and both `<home>/bin/hexomux` and `<home>/bin/hexomuxd` exist and resolve to regular files.
+
 ## Design Decisions
 
 ### Bounded same-host redirect following in `releases.LatestTag()`
@@ -66,6 +72,13 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 **Why**: Allows `shll update` to pick up promoted `shllai/tmux` releases (`v3.8a-hk2`, `v3.9-hk1`) automatically via the same `/releases/latest` redirect path as every roster tool while pre-releases stay gated in `shllai/tmux`.
 **Rejected**: Pinning `Tag` in the `shll` binary (prevents single-pass upgrades) or hosting `tmux-v*` builds inside `shllai/shll-cli` (duplicates the fork's release CI and pollutes `shllai/shll-cli` releases).
 *Introduced by*: 261216-ey4d-shll-managed-custom-tmux
+
+### Dual-binary completeness check for managed `hexomux`
+
+**Decision**: `HexomuxInstalled(home)` requires both `hexomux` and `hexomuxd` under `<home>/libexec/hexomux/<ver>/` AND both `<home>/bin/hexomux` and `<home>/bin/hexomuxd` symlinks before reporting managed `hexomux` as completely installed.
+**Why**: HexoKit's Grid engine requires both the `hexomux` client binary and the `hexomuxd` per-workspace daemon binary on `shll/bin/`. Checking only `hexomux` would miss a partial install or deleted `hexomuxd` symlink; checking both enables `shll install`/`shll update` to self-heal and `shll doctor` to report the fault.
+**Rejected**: Checking only `InstalledVersion(home, "hexomux", "hexomux")` (misses a missing `hexomuxd` binary or symlink).
+*Introduced by*: 261228-3bbb-wire-hexomux-managed-roster
 
 ### Isolate direct-release HTTP, extraction, and atomic layout in `internal/releases`
 
