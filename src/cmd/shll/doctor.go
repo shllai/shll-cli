@@ -59,6 +59,12 @@ const (
 	// suggestHexomuxDaemonMissing is printed when managed hexomux is present but
 	// its companion hexomuxd binary or bin/hexomuxd symlink is missing.
 	suggestHexomuxDaemonMissing = "hexomuxd companion binary missing — run 'shll install'"
+	// suggestHexokitGridUnreportable is printed when hexokit-grid is present
+	// on PATH or in managed layout but `hexokit-grid --version` fails.
+	suggestHexokitGridUnreportable = "installed but 'hexokit-grid --version' failed — try 'shll update hexokit-grid' (or 'shll install hexokit-grid')"
+	// suggestHexokitGridAliasMissing is printed when managed hexokit-grid is
+	// present without its bin/xk-grid alias symlink.
+	suggestHexokitGridAliasMissing = "xk-grid alias symlink missing — run 'shll install hexokit-grid'"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
 	// tool whose probe reports absent — there is no formula to brew-install, so
 	// the suggestion names the tool's delegated install argv (e.g. `rk desktop
@@ -194,6 +200,12 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		anyFail = true
 	}
 	results = append(results, hexomuxRes)
+	if gridRes, ok := evaluateHexokitGrid(ctx, home); ok {
+		if gridRes.Status == markerFail {
+			anyFail = true
+		}
+		results = append(results, gridRes)
+	}
 
 	var renderErr error
 	if jsonOut {
@@ -567,6 +579,42 @@ func evaluateHexomux(ctx context.Context, home string) doctorResult {
 		OnPath:    true,
 		VersionOK: true,
 	}
+}
+
+func evaluateHexokitGrid(ctx context.Context, home string) (doctorResult, bool) {
+	st := probeHexokitGridStatus(ctx, home)
+	if !st.Installed {
+		return doctorResult{}, false
+	}
+	if !st.VersionOK {
+		return doctorResult{
+			Tool:       releases.HexokitGridBinaryName,
+			Status:     markerFail,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  false,
+			Suggestion: suggestHexokitGridUnreportable,
+		}, true
+	}
+	if st.ManagedVersion != "" && !st.AliasPresent {
+		return doctorResult{
+			Tool:       releases.HexokitGridBinaryName,
+			Status:     markerFail,
+			Version:    st.Version,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  true,
+			Suggestion: suggestHexokitGridAliasMissing,
+		}, true
+	}
+	return doctorResult{
+		Tool:      releases.HexokitGridBinaryName,
+		Status:    markerOK,
+		Version:   st.Version,
+		Source:    st.Source,
+		OnPath:    true,
+		VersionOK: true,
+	}, true
 }
 
 func renderDoctorText(stdout io.Writer, results []doctorResult) error {

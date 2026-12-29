@@ -396,3 +396,146 @@ func TestCleanupLegacyBrewFormulas_NoTapFastPath(t *testing.T) {
 	}
 	assertBrewQuietEnv(t, calls[0])
 }
+
+func TestProbeHexokitGridStatus(t *testing.T) {
+	seedGrid := func(t *testing.T, home, ver string) {
+		t.Helper()
+		seedDirectInstall(t, home, releases.HexokitGridBinaryName, ver, map[string]string{
+			releases.HexokitGridBinaryName: "grid-" + ver,
+		}, releases.HexokitGridSpec().Symlinks)
+	}
+
+	t.Run("absent when neither managed nor on PATH", func(t *testing.T) {
+		home := t.TempDir()
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		st := probeHexokitGridStatus(context.Background(), home)
+		if st != (hexokitGridStatus{}) {
+			t.Fatalf("got %+v, want zero hexokitGridStatus", st)
+		}
+	})
+
+	t.Run("system PATH xk-grid fallback", func(t *testing.T) {
+		home := t.TempDir()
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.HexokitGridAliasName {
+				return "/usr/local/bin/xk-grid"
+			}
+			return ""
+		}
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == "/usr/local/bin/xk-grid" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.2\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeHexokitGridStatus(context.Background(), home)
+		if !st.Installed || st.Managed || !st.VersionOK || st.Version != "v4.1.0-grid.2" || st.Source != releases.HexokitGridSourceSystem || st.BinPath != "/usr/local/bin/xk-grid" {
+			t.Fatalf("system hexokit-grid status = %+v", st)
+		}
+	})
+
+	t.Run("managed preferred over system PATH and isolated from stable hexokit", func(t *testing.T) {
+		home := t.TempDir()
+		seedGrid(t, home, "4.1.0-grid.3")
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.HexokitGridBinaryName {
+				return "/usr/local/bin/hexokit-grid"
+			}
+			return ""
+		}
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
+		installFakeRunner(t, f)
+
+		st := probeHexokitGridStatus(context.Background(), home)
+		if !st.Installed || !st.Managed || !st.AliasPresent || !st.VersionOK || st.Version != "v4.1.0-grid.3" || st.ManagedVersion != "4.1.0-grid.3" || st.Source != releases.HexokitGridSourceManaged || st.BinPath != managedBin {
+			t.Fatalf("managed hexokit-grid status = %+v", st)
+		}
+		for _, c := range f.recordedCalls() {
+			if filepath.Base(c.Name) == hexokitToolName {
+				t.Errorf("probeHexokitGridStatus must not invoke stable hexokit: %+v", c)
+			}
+		}
+	})
+
+	t.Run("missing bin/xk-grid alias symlink reports AliasPresent=false and Managed=false", func(t *testing.T) {
+		home := t.TempDir()
+		seedGrid(t, home, "4.1.0-grid.3")
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexokitGridAliasName)); err != nil {
+			t.Fatal(err)
+		}
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeHexokitGridStatus(context.Background(), home)
+		if !st.Installed || st.Managed || st.AliasPresent || !st.VersionOK || st.Version != "v4.1.0-grid.3" || st.ManagedVersion != "4.1.0-grid.3" || st.Source != releases.HexokitGridSourceManaged {
+			t.Fatalf("missing xk-grid status = %+v", st)
+		}
+	})
+}
+
+func TestRunPostUpdateHook_HexokitGridIsolated(t *testing.T) {
+	home := t.TempDir()
+	binDir := releases.BinDir(home)
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gridBin := filepath.Join(binDir, releases.HexokitGridBinaryName)
+	if err := os.WriteFile(gridBin, []byte("grid"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gridTool, _ := canaryTool(releases.HexokitGridBinaryName)
+
+	t.Run("advertises --post-swap", func(t *testing.T) {
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--help"}) {
+				return proc.Result{Stdout: []byte("Flags:\n  --post-swap  run post-swap actions\n")}
+			}
+			return proc.Result{}
+		}}
+		installFakeRunner(t, f)
+		var stdout, stderr bytes.Buffer
+		runPostUpdateHook(context.Background(), home, &stdout, &stderr, "shll update", gridTool)
+		if !invocationsContain(f.recordedCalls(), gridBin, "update", "--post-swap") {
+			t.Errorf("expected `hexokit-grid update --post-swap`, calls: %+v", f.recordedCalls())
+		}
+		for _, c := range f.recordedCalls() {
+			if filepath.Base(c.Name) == hexokitToolName {
+				t.Errorf("canary post-swap must not invoke stable hexokit: %+v", c)
+			}
+		}
+	})
+
+	t.Run("fallback to hexokit-grid daemon restart", func(t *testing.T) {
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--help"}) {
+				return proc.Result{Stdout: []byte("Usage: hexokit-grid update\n")}
+			}
+			return proc.Result{}
+		}}
+		installFakeRunner(t, f)
+		var stdout, stderr bytes.Buffer
+		runPostUpdateHook(context.Background(), home, &stdout, &stderr, "shll update", gridTool)
+		if !invocationsContain(f.recordedCalls(), gridBin, "daemon", "restart", "--if-running") {
+			t.Errorf("expected `hexokit-grid daemon restart --if-running`, calls: %+v", f.recordedCalls())
+		}
+	})
+}

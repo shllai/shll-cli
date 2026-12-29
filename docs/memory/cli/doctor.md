@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll doctor` — read-only per-tool verification (binary on PATH, reports a version, `/Cellar/`-scoped formula trust, shell-init wired; delegated `rk-desktop` probe; managed-first `tmux >= 3.8` and `hexomux` + `hexomuxd` checks with `system`/`shll-managed` source and `hexokit_features`), worst-check-wins `OK`/`WARN`/`FAIL` markers, `--json` mode, any-FAIL→exit-1."
+description: "`shll doctor` — read-only per-tool verification (binary on PATH, version, `/Cellar/`-scoped trust, shell-init wired; `rk-desktop` probe; `tmux >= 3.8` and `hexomux` checks; conditional `hexokit-grid` check when installed), `OK`/`WARN`/`FAIL` markers, `--json`, any-FAIL→exit-1."
 ---
 # cli/doctor
 
@@ -28,9 +28,9 @@ hexomux    OK    v0.1.3   shll-managed
 4 of 11 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
-- Ordering is **shll-first, then roster-declared order, then `tmux`, then `hexomux`**: the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order, followed by `evaluateTmux` and `evaluateHexomux` (3bbb).
-- **The problem-count denominator is every rendered row, `shll`, `tmux`, and `hexomux` included.** The denominator is `len(results)` (`len(Roster)+3`).
-- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `hexomux` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
+- Ordering is **shll-first, then roster-declared order, then `tmux`, then `hexomux`**, plus a conditional trailing `hexokit-grid` row when installed (`evaluateHexokitGrid`): the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop` order, followed by `evaluateTmux`, `evaluateHexomux`, and (when installed) `evaluateHexokitGrid` (3bbb, i8rm).
+- **The problem-count denominator is every rendered row, `shll`, `tmux`, `hexomux`, and conditional `hexokit-grid` included.** The denominator is `len(results)` (`len(Roster)+3` on stable-only hosts; `len(Roster)+4` when `hexokit-grid` is installed).
+- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `hexomux` or `hexokit-grid` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
 - Color: the **OK** marker MAY be colored green on a real TTY (`colorEnabled(stdout)` — TTY + `NO_COLOR` gated, via `markerGlyph`). WARN/FAIL are left plain in both modes (no green-equivalent affordance in `ui.go`'s palette, and the wording carries the signal). `doctor`'s stdout is human-facing, not eval-consumed, so the `shell-init` eval-safety color exception does NOT apply here — color is appropriate, mirroring `update`/`install`.
 - The problem-count tail (`%d of %d tools have problems. ...`) is printed only when at least one tool is non-OK (WARN counts as a "problem" for the tail count, even though WARN does not affect the exit code).
 
@@ -46,6 +46,7 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`.
 5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which checks `<home>/libexec/tmux/current/tmux` before non-managed `PATH` `tmux` (preferring `shll-managed` over `system` when both exist) and runs `probeTmuxFeatures(ctx, binPath)` via `internal/proc` (`proc.RunCapturedEnv` with `TMUX=`/`TMUX_PANE=` and bounded `versionTimeout` against an isolated `-S <tmpDir>/probe.sock` server cleaned up via `defer os.RemoveAll(tmpDir)`). `evaluateTmux` sets `OK` when `MeetsFloor` (both `shll-managed` and stock `system >= 3.8` without features), populates `HexokitFeatures` when non-empty, sets `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and sets `FAIL` with `suggestMissing` when missing.
 6. **`hexomux` (`evaluateHexomux`)** — calls `probeHexomuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which inspects managed `<home>/libexec/hexomux/current` + `bin/hexomux` first (verifying `releases.HexomuxInstalled(home)` for `hexomuxd` companion completeness and running `<bin> --version` via `probeVersionByName` under `versionTimeout`) and falls back to non-managed `PATH` `hexomux`. `evaluateHexomux` sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestHexomuxUnreportable`) when `!st.VersionOK`, `FAIL` (`suggestHexomuxDaemonMissing`) when `st.ManagedVersion != "" && !st.DaemonPresent`, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy; its `FAIL` contributes to `anyFail` (exit 1) (3bbb).
+7. **`hexokit-grid` (`evaluateHexokitGrid`, conditional)** — calls `probeHexokitGridStatus(ctx, home)` (`src/cmd/shll/direct.go`) and omits the row entirely when `!st.Installed` so stable-only hosts stay green (`exit 0`). When installed, sets `FAIL` (`suggestHexokitGridUnreportable`) if `!st.VersionOK`, `FAIL` (`suggestHexokitGridAliasMissing`) if `st.ManagedVersion != "" && !st.AliasPresent` (missing `bin/xk-grid` symlink), and `OK` with `Version`, `Source` (`shll-managed` or `system`), `OnPath: true`, `VersionOK: true`, and `ShellInit: false` when healthy (never checks brew trust or shell-init wiring); any `FAIL` sets `anyFail` (exit 1). (i8rm)
 
 **Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`hexokit`, `wt`, `tu`, `hop`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `rk-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
 
@@ -131,6 +132,8 @@ suggestUnreportableFmt          = "installed but '%s --version' failed — try '
 suggestTmuxBelowFloorFmt        = "tmux %s is below 3.8 — run 'shll install'"                                                                      // st.Version
 suggestHexomuxUnreportable      = "installed but 'hexomux --version' failed — try 'shll update' (or 'shll install')"                              // fixed text (3bbb)
 suggestHexomuxDaemonMissing     = "hexomuxd companion binary missing — run 'shll install'"                                                         // fixed text (3bbb)
+suggestHexokitGridUnreportable  = "installed but 'hexokit-grid --version' failed — try 'shll update hexokit-grid' (or 'shll install hexokit-grid')" // fixed text (i8rm)
+suggestHexokitGridAliasMissing  = "xk-grid alias symlink missing — run 'shll install hexokit-grid'"                                               // fixed text (i8rm)
 suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. rk desktop install) (t26g)
 suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. rk desktop status) (t26g)
 suggestNotWired                 = "not wired — run 'shll setup shell' then 'exec $SHELL'"                                                          // fixed text
@@ -314,6 +317,7 @@ delegated-tool guards (t26g):
 legacy-name fallback guard:
 
 - `TestDoctor_MigratedHexokitLegacyBinaryOnPathNotFail` — a hexokit whose binary is only `rk` on PATH → OK (legacy-name fallback), not FAIL.
+- `TestDoctor_HexokitGridRow` — omitted when absent; `OK` with `shll-managed`/`system` source when healthy in text and `--json`; `FAIL` (exit 1) on unreportable `--version` or missing managed `bin/xk-grid` symlink. (i8rm)
 
 `lineFor`/`lineHas` are line-scanning helpers; `resultByTool` indexes a decoded JSON result slice by tool name.
 

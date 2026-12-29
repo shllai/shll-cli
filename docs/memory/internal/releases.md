@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "`internal/releases` — shll's isolated direct GitHub Release engine: managed directory layout (`SHLL_HOME` / XDG), bounded same-host redirect `/releases/latest` resolution (`LatestTag`), fail-closed SHA256 verification via `checksums.txt`/`SHA256SUMS`, bounded retries, pure-Go tar.gz extraction, atomic symlink swaps, concurrency-4 worker pool, and managed `shllai/tmux` and `shllai/hexomux` specs."
+description: "`internal/releases` — isolated direct GitHub Release engine: managed layout (`SHLL_HOME`/XDG), `/releases/latest` redirects (`LatestTag`), `v*-grid.*` prerelease API resolution (`LatestPrereleaseTag`), fail-closed SHA256 verification, pure-Go tar.gz extraction, atomic swaps, concurrency-4 pool, and `tmux`/`hexomux`/`hexokit-grid` specs."
 ---
 # internal/releases
 
 **Domain**: internal
 
-Direct GitHub Release installation engine in `src/internal/releases/` (`layout.go`, `extract.go`, `releases.go`, `tmux.go`, `hexomux.go`). Isolates all direct-download `net/http` usage out of `src/cmd/shll/` (Constitution I / `TestCmdShllNoNetHTTP`) and derives installed state directly from on-disk symlinks with zero database or state cache (Constitution II).
+Direct GitHub Release installation engine in `src/internal/releases/` (`layout.go`, `extract.go`, `releases.go`, `tmux.go`, `hexomux.go`, `hexokit_grid.go`). Isolates all direct-download `net/http` usage out of `src/cmd/shll/` (Constitution I / `TestCmdShllNoNetHTTP`) and derives installed state directly from on-disk symlinks with zero database or state cache (Constitution II).
 
 ## Managed layout (`layout.go`)
 
@@ -31,7 +31,8 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 
 - **Redirect-only resolution (`LatestTag`, `ResolveRelease`, `ResolveAll`)**:
   - `LatestTag(ctx, repo)` sends `GET <downloadBaseURL>/shllai/<repo>/releases/latest` (`githubOwner = "shllai"`) with `CheckRedirect` returning `http.ErrUseLastResponse` and `User-Agent: shll` (zero GitHub REST API quota). Strictly requires a `3xx` status (`301`, `302`, `303`, `307`, `308`) with a same-host HTTP(S) `Location` header (resolved relative to the current request URL via `ResolveReference`). When `Location`'s path contains `/releases/tag/`, it treats the hop as terminal and extracts `<tag>` (non-empty, no whitespace padding, no `/`) without fetching the HTML release page. When a `3xx` `Location` points elsewhere on the same host (such as a GitHub repo-transfer or rename redirect to another `/releases/latest` URL), it follows up to `maxRedirectHops = 3` same-host redirects before failing closed. Rejects non-`3xx` responses, missing/unparseable `Location`, cross-host redirects, non-HTTP(S) schemes, malformed `/releases/tag/` paths, and hop-limit exhaustion with an error wrapping `ErrReleaseUnavailable` (6sn4).
-  - `ResolveRelease(ctx, spec)` builds direct download URLs (`<downloadBaseURL>/shllai/<repo>/releases/download/<tag>/...`) immediately for pinned specs (`spec.Tag != ""`) and resolves unpinned specs exclusively via `LatestTag(ctx, spec.Repo)`, failing loudly with `ErrReleaseUnavailable` on error (no `api.github.com` lookup, no `versions.json` fallback, no `internal/versions` import). `PlatformVersionTarball(pattern, version)` substitutes `{version}`, `{os}`, and `{arch}` (while `PlatformTarball` substitutes `{os}` and `{arch}`).
+  - `ResolveRelease(ctx, spec)` builds direct download URLs (`<downloadBaseURL>/shllai/<repo>/releases/download/<tag>/...`) immediately for pinned specs (`spec.Tag != ""`), resolves unpinned prerelease specs (`spec.PrereleaseMarker != ""`) via `LatestPrereleaseTag(ctx, spec.Repo, spec.PrereleaseMarker)`, and resolves stable unpinned specs exclusively via `LatestTag(ctx, spec.Repo)`, failing loudly with `ErrReleaseUnavailable` on error (no `versions.json` fallback, no `internal/versions` import). `PlatformVersionTarball(pattern, version)` substitutes `{version}`, `{os}`, and `{arch}` (while `PlatformTarball` substitutes `{os}` and `{arch}`). (i8rm)
+- **Prerelease resolution (`LatestPrereleaseTag`)**: queries `GET <apiBaseURL>/repos/shllai/<repo>/releases?per_page=100` (`apiBaseDefault = "https://api.github.com"`, advancing `&page=2..5` up to `maxPrereleasePages = 5` only when full pages yield no match), sending `Accept: application/vnd.github+json`, `User-Agent: shll`, and optional `Authorization: Bearer <token>` when `GITHUB_TOKEN` or `GH_TOKEN` is set (never logged). Retries transient transport, HTTP 429, and HTTP 5xx errors with bounded exponential backoff, filters `!Draft && Prerelease && MatchesPrereleaseTag(tag, marker)`, selects the highest tag via `ComparePrereleaseTags`, and fails closed with `ErrReleaseUnavailable` when no matching prerelease exists or on HTTP/JSON/transport error. `SetTransportForTest(dlBase, client, sleep)` swaps both `downloadBaseURL` and `apiBaseURL` when `dlBase != ""`. (i8rm)
 - **Fail-closed SHA256 verification (`VerifyAndInstall`)**: fetches `checksums.txt` (falling back to `SHA256SUMS`) from the release download URL. Missing digests, malformed lines, or constant-time digest mismatches fail closed without touching `libexec/` or `bin/` (checksum mismatches are never retried).
 - **Timeouts & retries**: custom `http.Transport` enforces 30s dial/TLS/response-header timeouts; redirect/checksum fetches use 30s per-attempt timeouts; tarball downloads use 5m per-attempt body timeouts. Transient network errors, HTTP 429, and HTTP 5xx retry up to 3 times with exponential backoff (`500ms`, `1s`, `2s`); non-retryable responses (such as 404 or 200 on `/releases/latest`) never retry.
 - **Worker pool**: `ResolveAll` and `InstallAll` execute with bounded concurrency (`defaultConcurrency = 4`) and return results indexed in deterministic input order.
@@ -50,7 +51,22 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 - `HexomuxSpec()` returns the `ToolSpec` targeting `shllai/hexomux` `/releases/latest` (`Tag: ""`) across `darwin/{amd64,arm64}` and `linux/{amd64,arm64}` with `TarballPattern: "hexomux-{version}-{os}-{arch}.tar.gz"`, declaring both `hexomux` and `hexomuxd` in `Binaries` and `Symlinks` (`bin/hexomux` and `bin/hexomuxd` pointing to `../libexec/hexomux/current/<bin>`).
 - `HexomuxInstalled(home)` verifies `<home>/libexec/hexomux/current` resolves to a valid `<ver>`, both `hexomux` and `hexomuxd` exist as regular files under `<home>/libexec/hexomux/<ver>/`, and both `<home>/bin/hexomux` and `<home>/bin/hexomuxd` exist and resolve to regular files.
 
+## Opt-in `hexokit-grid` canary (`hexokit_grid.go`)
+
+- Constants: `HexokitGridBinaryName = "hexokit-grid"`, `HexokitGridAliasName = "xk-grid"`, `HexokitGridRepo = "hexokit"`, `HexokitGridPrereleaseMarker = "-grid."`, `HexokitGridTarballPattern = "hexokit-grid-{version}-{os}-{arch}.tar.gz"`, `HexokitGridSourceSystem = TmuxSourceSystem`, and `HexokitGridSourceManaged = TmuxSourceManaged`.
+- `HexokitGridSpec()` returns the `ToolSpec` targeting `shllai/hexokit` prereleases (`PrereleaseMarker: "-grid."`, `Tag: ""`) across `darwin/{amd64,arm64}` and `linux/{amd64,arm64}`, declaring binary `hexokit-grid` and symlinks `bin/hexokit-grid` and `bin/xk-grid` pointing to `../libexec/hexokit-grid/current/hexokit-grid` (isolated from stable `hexokit`'s `bin/{hexokit,xk,rk,run-kit}` symlinks). (i8rm)
+- `HexokitGridInstalled(home)` verifies `<home>/libexec/hexokit-grid/current` resolves to a valid `<ver>`, `<home>/libexec/hexokit-grid/<ver>/hexokit-grid` exists as a regular file, and both `<home>/bin/hexokit-grid` and `<home>/bin/xk-grid` exist and resolve to regular files.
+- `MatchesPrereleaseTag(tag, marker)` requires leading `"v"`, non-empty core and suffix around `marker`, and no whitespace or `"/"`.
+- `ComparePrereleaseTags(a, b, marker)` strips optional leading `"v"`, compares `major.minor.patch` cores numerically (lexicographic fallback for non-standard cores), and compares all-digit suffixes numerically (`v4.1.0-grid.10 > v4.1.0-grid.2`) with deterministic lexicographic fallback. (i8rm)
+
 ## Design Decisions
+
+### Prerelease resolution via GitHub Releases API in `internal/releases`
+
+**Decision**: Add `ToolSpec.PrereleaseMarker` and `LatestPrereleaseTag` inside `src/internal/releases/`, redirecting `apiBaseURL` alongside `downloadBaseURL` in `SetTransportForTest`.
+**Why**: GitHub `/releases/latest` excludes `--prerelease --latest=false` canary tags (`v*-grid.*`). Keeping prerelease HTTP inside `internal/releases` preserves `TestCmdShllNoNetHTTP`, keeps all stable tools on zero-quota `/releases/latest` redirects, and lets offline `httptest.Server` tests serve both API and tarball downloads from one server.
+**Rejected**: Querying GitHub API from `src/cmd/shll/` (violates `TestCmdShllNoNetHTTP`) or scraping HTML release pages (fragile).
+*Introduced by*: 261229-i8rm-wire-hexokit-grid-canary
 
 ### Bounded same-host redirect following in `releases.LatestTag()`
 

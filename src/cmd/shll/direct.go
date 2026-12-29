@@ -171,6 +171,10 @@ func probeHexomuxStatus(ctx context.Context, home string) hexomuxStatus {
 }
 
 func probeHexomuxVersion(ctx context.Context, binPath string) (string, bool) {
+	return probeNormalizedBinaryVersion(ctx, binPath)
+}
+
+func probeNormalizedBinaryVersion(ctx context.Context, binPath string) (string, bool) {
 	out, err := probeVersionByName(ctx, binPath)
 	if err != nil {
 		return "", false
@@ -180,6 +184,62 @@ func probeHexomuxVersion(ctx context.Context, binPath string) (string, bool) {
 		return "", false
 	}
 	return ver, true
+}
+
+// hexokitGridStatus captures the detected hexokit-grid canary installation
+// (managed under SHLL_HOME or system PATH).
+type hexokitGridStatus struct {
+	Installed      bool   // true when hexokit-grid is found (managed or system PATH)
+	Managed        bool   // true when managed libexec/hexokit-grid/current, bin/{hexokit-grid,xk-grid}, and VersionOK hold
+	AliasPresent   bool   // true when bin/xk-grid symlink resolves alongside bin/hexokit-grid
+	VersionOK      bool   // true when `--version` exited 0 and normalized to non-empty version
+	Version        string // normalized `--version` output (e.g. "v4.1.0-grid.3")
+	ManagedVersion string // version dir name from libexec/hexokit-grid/current when managed layout exists
+	Source         string // releases.HexokitGridSourceManaged | releases.HexokitGridSourceSystem | ""
+	BinPath        string
+}
+
+// probeHexokitGridStatus inspects shll-managed hexokit-grid (under home) first
+// and falls back to non-managed PATH hexokit-grid / xk-grid when no managed
+// hexokit-grid binary is present.
+func probeHexokitGridStatus(ctx context.Context, home string) hexokitGridStatus {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+
+	if managedVer, ok := releases.InstalledVersion(home, releases.HexokitGridBinaryName, releases.HexokitGridBinaryName); ok {
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		if info, err := os.Stat(managedBin); err == nil && info.Mode().IsRegular() {
+			_, aliasOK := releases.HexokitGridInstalled(home)
+			ver, verOK := probeNormalizedBinaryVersion(ctx, managedBin)
+			return hexokitGridStatus{
+				Installed:      true,
+				Managed:        aliasOK && verOK,
+				AliasPresent:   aliasOK,
+				VersionOK:      verOK,
+				Version:        ver,
+				ManagedVersion: managedVer,
+				Source:         releases.HexokitGridSourceManaged,
+				BinPath:        managedBin,
+			}
+		}
+	}
+
+	for _, name := range []string{releases.HexokitGridBinaryName, releases.HexokitGridAliasName} {
+		if sysPath := proc.Path(name); sysPath != "" && !isUnderDir(sysPath, home) {
+			ver, verOK := probeNormalizedBinaryVersion(ctx, sysPath)
+			return hexokitGridStatus{
+				Installed: true,
+				Managed:   false,
+				VersionOK: verOK,
+				Version:   ver,
+				Source:    releases.HexokitGridSourceSystem,
+				BinPath:   sysPath,
+			}
+		}
+	}
+
+	return hexokitGridStatus{}
 }
 
 // probeTmuxFeatures queries #{hexokit_features} on binPath using an isolated
@@ -253,7 +313,7 @@ func runPostUpdateHook(ctx context.Context, home string, stdout, stderr io.Write
 	}
 
 	argv := append([]string{bin}, t.PostUpdate[1:]...)
-	if t.Name == hexokitToolName {
+	if t.Name == hexokitToolName || t.Name == hexokitGridToolName {
 		helpCtx, cancel := context.WithTimeout(ctx, versionTimeout)
 		out, err := proc.Run(helpCtx, bin, "update", "--help")
 		cancel()

@@ -715,3 +715,140 @@ func TestUninstall_DirectRemovesManagedHexomuxAndDualSymlinks(t *testing.T) {
 		t.Errorf("unexpected stdout:\n%s", stdout.String())
 	}
 }
+
+func TestUninstall_HexokitGridCanaryAndWholeSuite(t *testing.T) {
+	seedFullCoexistence := func(t *testing.T) string {
+		t.Helper()
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+
+		hkTool, _ := rosterTool("hexokit")
+		seedDirectInstall(t, home, "hexokit", "4.0.26", map[string]string{"hexokit": "stable-hk"}, hkTool.releaseSpec().Symlinks)
+		seedManagedHexomux(t, home, "0.1.3")
+		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-bin"}, shllSelf.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, releases.HexokitGridBinaryName, "4.1.0-grid.10", map[string]string{
+			releases.HexokitGridBinaryName: "grid-bin",
+		}, releases.HexokitGridSpec().Symlinks)
+		return home
+	}
+
+	t.Run("targeted uninstall xk-grid removes only canary and preserves stable hexokit, hexomux, and shll", func(t *testing.T) {
+		home := seedFullCoexistence(t)
+		f := &fakeRunner{}
+		installFakeRunner(t, f)
+		t0 := time.Unix(1000, 0)
+		installFakeClock(t, t0, t0.Add(time.Second))
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"xk-grid"}); err != nil {
+			t.Fatalf("runUninstall(xk-grid) = %v, stderr: %s", err, stderr.String())
+		}
+
+		// Canary removed.
+		for _, rel := range []string{"bin/hexokit-grid", "bin/xk-grid", "libexec/hexokit-grid"} {
+			if _, err := os.Lstat(filepath.Join(home, rel)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("canary path %s still exists: err=%v", rel, err)
+			}
+		}
+
+		// Stable hexokit, hexomux, and shll untouched.
+		for _, rel := range []string{"bin/hexokit", "bin/xk", "bin/rk", "bin/run-kit", "libexec/hexokit", "bin/hexomux", "bin/hexomuxd", "bin/shll"} {
+			if _, err := os.Lstat(filepath.Join(home, rel)); err != nil {
+				t.Errorf("non-canary path %s missing: %v", rel, err)
+			}
+		}
+
+		// Canary guidance present; farewell/shell/agent unwire hints omitted; zero brew calls.
+		out := stdout.String()
+		if !strings.Contains(out, hexokitGridDaemonStopHint) || !strings.Contains(out, "xk-grid desktop uninstall") {
+			t.Errorf("expected canary removal hints in stdout:\n%s", out)
+		}
+		for _, unwanted := range []string{shllFarewellMsg, shellUnwireHint, agentUnwireHint} {
+			if strings.Contains(out, unwanted) {
+				t.Errorf("targeted canary uninstall must omit %q:\n%s", unwanted, out)
+			}
+		}
+		if len(f.recordedCalls()) != 0 {
+			t.Errorf("targeted canary uninstall must make zero subprocess calls, got %+v", f.recordedCalls())
+		}
+	})
+
+	t.Run("dry-run previews canary removal without deleting", func(t *testing.T) {
+		home := seedFullCoexistence(t)
+		installFakeRunner(t, &fakeRunner{})
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, true, false, []string{"hexokit-grid"}); err != nil {
+			t.Fatalf("runUninstall --dry-run = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "remove "+releases.ToolLibexecDir(home, releases.HexokitGridBinaryName)) {
+			t.Errorf("dry-run missing canary preview:\n%s", stdout.String())
+		}
+		if _, ok := releases.HexokitGridInstalled(home); !ok {
+			t.Errorf("dry-run deleted hexokit-grid")
+		}
+	})
+
+	t.Run("non-TTY without --yes refuses before removing", func(t *testing.T) {
+		home := seedFullCoexistence(t)
+		installStdinTTY(t, false)
+		installFakeRunner(t, &fakeRunner{})
+
+		var stdout, stderr bytes.Buffer
+		err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, false, []string{"hexokit-grid"})
+		if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), uninstallNoTTYHint) {
+			t.Fatalf("err=%v stderr=%q, want errSilent + noTTYHint", err, stderr.String())
+		}
+		if _, ok := releases.HexokitGridInstalled(home); !ok {
+			t.Errorf("non-TTY refusal still deleted hexokit-grid")
+		}
+	})
+
+	t.Run("absent canary prints Nothing to uninstall", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		installFakeRunner(t, &fakeRunner{})
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit-grid"}); err != nil {
+			t.Fatalf("err = %v", err)
+		}
+		if !strings.Contains(stdout.String(), uninstallNothingMsg) {
+			t.Errorf("stdout = %q, want %q", stdout.String(), uninstallNothingMsg)
+		}
+	})
+
+	t.Run("mixed canary and non-canary args rejected before brew", func(t *testing.T) {
+		f := &fakeRunner{}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit-grid", "hop"})
+		if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), uninstallToolNamesRejected) || stdout.Len() != 0 {
+			t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
+		}
+		if len(f.recordedCalls()) != 0 {
+			t.Errorf("expected zero subprocess calls, got %+v", f.recordedCalls())
+		}
+	})
+
+	t.Run("bare uninstall also removes hexokit-grid alongside whole suite", func(t *testing.T) {
+		home := seedFullCoexistence(t)
+		f := &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
+		installFakeRunner(t, f)
+		t0 := time.Unix(1000, 0)
+		installFakeClock(t, t0, t0.Add(time.Second))
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+			t.Fatalf("bare runUninstall = %v, stderr: %s", err, stderr.String())
+		}
+		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected empty managed home %s to be pruned after full uninstall, stat err = %v", home, err)
+		}
+		if !strings.Contains(stdout.String(), "Done — 4 of 4 tools succeeded") {
+			t.Errorf("unexpected stdout:\n%s", stdout.String())
+		}
+	})
+}

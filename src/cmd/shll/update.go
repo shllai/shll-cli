@@ -143,18 +143,19 @@ Update runs unattended. The --yes and -y flags are accepted for compatibility.
 }
 
 type updateDirectTarget struct {
-	tool       Tool
-	spec       releases.ToolSpec
-	label      string
-	formula    string
-	beforeVer  string
-	hasDirect  bool
-	fromBrew   bool
-	isSelf     bool
-	isTmux     bool
-	resolved   releases.ResolvedRelease
-	resolveErr error
-	needsSwap  bool
+	tool         Tool
+	spec         releases.ToolSpec
+	label        string
+	formula      string
+	beforeVer    string
+	hasDirect    bool
+	fromBrew     bool
+	isSelf       bool
+	isTmux       bool
+	isPrerelease bool
+	resolved     releases.ResolvedRelease
+	resolveErr   error
+	needsSwap    bool
 }
 
 // runUpdate is the default-options implementation seam preserved for existing callers/tests.
@@ -189,7 +190,16 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		selected = Roster
 	}
 
-	hasLegacyTap := hasLegacyBrewTap(ctx)
+	needsBrewCheck := wholeRoster || selfSelected
+	if !needsBrewCheck {
+		for _, t := range selected {
+			if t.Formula != "" {
+				needsBrewCheck = true
+				break
+			}
+		}
+	}
+	hasLegacyTap := needsBrewCheck && hasLegacyBrewTap(ctx)
 	var directCandidates []updateDirectTarget
 	var delegatedTargets []Tool
 	hexokitInDirect := false
@@ -226,9 +236,31 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			beforeVer: changelog.NormalizeVer(hexomuxSt.ManagedVersion),
 			hasDirect: hexomuxSt.Managed,
 		})
+		if gridSt := probeHexokitGridStatus(ctx, home); gridSt.Installed {
+			directCandidates = append(directCandidates, hexokitGridUpdateCandidate(hexokitGridTool, gridSt))
+		}
+	} else {
+		for _, t := range selected {
+			if t.Name == hexokitGridToolName {
+				if hexomuxSt := probeHexomuxStatus(ctx, home); !hexomuxSt.Managed {
+					directCandidates = append(directCandidates, updateDirectTarget{
+						tool:      Tool{Name: releases.HexomuxBinaryName, Repo: releases.HexomuxRepo},
+						spec:      releases.HexomuxSpec(),
+						label:     releases.HexomuxBinaryName,
+						beforeVer: changelog.NormalizeVer(hexomuxSt.ManagedVersion),
+						hasDirect: hexomuxSt.Managed,
+					})
+				}
+				break
+			}
+		}
 	}
 
 	for _, t := range selected {
+		if t.Name == hexokitGridToolName {
+			directCandidates = append(directCandidates, hexokitGridUpdateCandidate(t, probeHexokitGridStatus(ctx, home)))
+			continue
+		}
 		if t.directManaged() {
 			if t.Name == hexokitToolName {
 				hexokitInDirect = true
@@ -273,6 +305,11 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		}
 		if c.isTmux {
 			if !c.hasDirect || releases.CompareTmuxVersion(c.resolved.Version, c.beforeVer) > 0 {
+				c.needsSwap = true
+				swaps = append(swaps, *c)
+			}
+		} else if c.isPrerelease {
+			if !c.hasDirect || releases.ComparePrereleaseTags(c.resolved.Version, c.beforeVer, c.tool.PrereleaseMarker) > 0 {
 				c.needsSwap = true
 				swaps = append(swaps, *c)
 			}
@@ -479,10 +516,11 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 
 			if !sw.isTmux {
 				if bump, changed := makeBump(sw.tool.Name, sw.tool.Repo, sw.beforeVer, res.Version); changed {
+					bump.isPrerelease = sw.isPrerelease
 					changes = append(changes, bump)
 				} else if sw.beforeVer == "" {
 					if v := changelog.NormalizeVer(res.Version); v != "" {
-						changes = append(changes, versionChange{tool: sw.tool.Name, new: v})
+						changes = append(changes, versionChange{tool: sw.tool.Name, new: v, isPrerelease: sw.isPrerelease})
 					}
 				}
 			}
@@ -638,6 +676,21 @@ func spawnDetachedTmuxCycle(home string, servers []string, hexokitSwapped bool, 
 		return
 	}
 	fmt.Fprintf(stdout, detachedCycleNoteFmt+"\n", strings.Join(servers, ", "))
+}
+
+func hexokitGridUpdateCandidate(t Tool, st hexokitGridStatus) updateDirectTarget {
+	beforeVer := changelog.NormalizeVer(st.ManagedVersion)
+	if beforeVer == "" {
+		beforeVer = changelog.NormalizeVer(st.Version)
+	}
+	return updateDirectTarget{
+		tool:         t,
+		spec:         t.releaseSpec(),
+		label:        t.Name,
+		beforeVer:    beforeVer,
+		hasDirect:    st.Managed,
+		isPrerelease: true,
+	}
 }
 
 func directOrLegacyBeforeVersion(ctx context.Context, home string, hasLegacyTap bool, t Tool, formula string, isSelf bool) (before string, hasDirect, fromBrew bool) {
@@ -917,10 +970,11 @@ func isAgentRelevantTool(name string) bool {
 }
 
 type versionChange struct {
-	tool string
-	repo string
-	old  string
-	new  string
+	tool         string
+	repo         string
+	old          string
+	new          string
+	isPrerelease bool
 }
 
 func makeBump(tool, repo, old, new string) (versionChange, bool) {
@@ -966,7 +1020,7 @@ func printUpdateDigest(ctx context.Context, w io.Writer, changes []versionChange
 
 	var reqs []changelog.RangeReq
 	for _, change := range changes {
-		if change.old != "" {
+		if change.old != "" && !change.isPrerelease {
 			reqs = append(reqs, changelog.RangeReq{Tool: change.tool, Repo: change.repo, Old: change.old, New: change.new})
 		}
 	}
@@ -981,6 +1035,11 @@ func printUpdateDigest(ctx context.Context, w io.Writer, changes []versionChange
 		}
 		if change.old == "" {
 			fmt.Fprintln(w, bold(color, fmt.Sprintf("%s%s installed %s", digestToolIndent, change.tool, change.new)))
+			continue
+		}
+		if change.isPrerelease {
+			fmt.Fprintln(w, bold(color, fmt.Sprintf("%s%s %s %s %s %s see %s",
+				digestToolIndent, change.tool, change.old, arr, change.new, dash(color), changelog.CompareURL(change.repo, change.old, change.new))))
 			continue
 		}
 		res := results[0]

@@ -185,6 +185,7 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 	// reuses the shared helper).
 	byName := make(map[string]changelogSpec)
 	names := make([]string, 0, len(args))
+	var canaryArgs []string
 	for _, a := range args {
 		name := a
 		var explicit bool
@@ -201,6 +202,9 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 		if canonical, _, ok := resolveToolAlias(name); ok {
 			name = canonical
 		}
+		if canaryHas(name) {
+			canaryArgs = append(canaryArgs, a)
+		}
 		names = append(names, name)
 		byName[name] = changelogSpec{name: name, explicit: explicit, old: old, new: new}
 	}
@@ -211,6 +215,10 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 	// canonicalized above, so the resolver sees canonical tokens.
 	if _, _, _, err := resolveTargets(names); err != nil {
 		return nil, err
+	}
+	if len(canaryArgs) > 0 {
+		return nil, fmt.Errorf("canary target%s %s not supported by changelog",
+			plural(len(canaryArgs)), quoteJoin(canaryArgs))
 	}
 
 	// Emit in roster order, shll first when named.

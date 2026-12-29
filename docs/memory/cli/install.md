@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll install` — Brew-free parallel GitHub Release install and repair into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, unconditional managed `shllai/tmux` and `shllai/hexomux` provisioning, delegated `rk-desktop` install with macOS-only and headless Linux skips, `--dry-run`, and automatic shell and agent setup."
+description: "`shll install [hexokit-grid]` — Brew-free parallel GitHub Release install and repair into `${XDG_DATA_HOME:-$HOME/.local/share}/shll/`, unconditional managed `shllai/tmux` and `shllai/hexomux`, opt-in `hexokit-grid` (`xk-grid`) canary install, delegated `rk-desktop` skips, `--dry-run`, and automatic shell and agent setup."
 ---
 # cli/install
 
@@ -21,7 +21,7 @@ curl -fsSL https://shll.ai/install | sh -s -- --no-agent-setup
 
 `runInstall(ctx, env, stdout, stderr, dryRun, noTrust, noShellSetup, noAgentSetup, args)`:
 
-1. **Validate arguments and resolve root.** Positional arguments fail before any probe with `shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'` (`errSilent`, exit 1). `--no-trust` is accepted as a compatibility no-op. Resolves `<shll-home>` via `releases.ManagedHomeWithEnv(env)` and prints `shll — already present / self-managed` (`shllSelfInstallNote`) to stdout.
+1. **Validate arguments and resolve root.** Non-canary positional arguments (e.g. `hop`, `shll`, `rk-desktop`, `unknown`, or mixed `hexokit-grid hop`) fail before any probe with `shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'` (`errSilent`, exit 1). When every positional argument matches a `CanaryRoster` entry via `resolveCanaryTargets` (`hexokit-grid` or alias `xk-grid`, deduplicated), execution branches to `runCanaryInstall` (below); bare `shll install` never installs `hexokit-grid`. `--no-trust` is accepted as a compatibility no-op. Resolves `<shll-home>` via `releases.ManagedHomeWithEnv(env)` and prints `shll — already present / self-managed` (`shllSelfInstallNote`) to stdout. (i8rm)
 2. **Probe `tmux`, `hexomux`, and roster.**
    - `probeTmuxStatus(ctx, home)` checks `<home>/libexec/tmux/current/tmux` first and falls back to non-managed `tmux` on `PATH`; `needsTmux := !tmuxSt.Managed` adds `releases.TmuxSpec()` (`shllai/tmux`) unconditionally whenever managed `tmux` is absent (even when stock system `tmux >= 3.8` exists on `PATH`, so `hexokit_features` are always available).
    - `probeHexomuxStatus(ctx, home)` checks `<home>/libexec/hexomux/current` (requiring both `hexomux` and `hexomuxd` binaries and `bin/` symlinks plus passing `hexomux --version`) before non-managed `hexomux` on `PATH`; `needsHexomux := !hexomuxSt.Managed` adds `releases.HexomuxSpec()` (`shllai/hexomux`) unconditionally whenever managed `hexomux` (+ `hexomuxd`) is absent, broken, or system-only (3bbb).
@@ -30,9 +30,18 @@ curl -fsSL https://shll.ai/install | sh -s -- --no-agent-setup
 3. **Short-circuit when nothing is missing.** Prints `All shll tools already installed.` and (when `!dryRun`) runs `runPostInstallSetup` before returning `nil`.
 4. **Dry-run preview (`--dry-run`).** Prints `Would install N tools:` with aligned rows (`download <tarball>` for direct tools, `download tmux-<latest>-<os>-<arch>.tar.gz (shllai/tmux)` and `download hexomux-<latest>-<os>-<arch>.tar.gz (shllai/hexomux)` via `PlatformVersionTarball` with `<latest>` for `tmux`/`hexomux`, `rk desktop install` for `rk-desktop`) with zero disk, network, or setup writes. (6sn4, 3bbb)
 5. **Parallel direct install + delegated phase.**
-   - Direct requests (`tmux`, `hexomux`, and missing roster tools) execute concurrently via `releases.InstallAll` (bounded concurrency 4, fail-closed SHA256 verification, atomic `rename(2)` swaps into `libexec/<tool>/current` and `bin/`). Per-tool headers (`▸ [N/M]` / `==> [N/M]`) and determinate OSC 9;4 progress on stderr report outcomes in roster order.
+   - Direct requests (`tmux`, `hexomux`, and missing roster tools) execute concurrently via the shared `runDirectInstallBatch` helper wrapping `releases.InstallAll` (bounded concurrency 4, fail-closed SHA256 verification, atomic `rename(2)` swaps into `libexec/<tool>/current` and `bin/`). Per-tool headers (`▸ [N/M]` / `==> [N/M]`) and determinate OSC 9;4 progress on stderr report outcomes in roster order. (i8rm)
    - Delegated tools re-probe after `hexokit` lands, then invoke `resolveDelegatedArgv(home, t.Install)` via `runStreamedChild`.
 6. **Summary tail & post-install setup.** Prints `printSummaryTail` (`Done — N of M tools succeeded in <dur>.` or `X succeeded, Y failed in <dur> — see above.`), then runs `runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)` regardless of `anyFailed`. Returns `errSilent` (exit 1) if any tool install failed, else `nil`.
+
+## Opt-in canary install (`shll install hexokit-grid`)
+
+`runCanaryInstall(ctx, env, stdout, stderr, dryRun, noShellSetup, noAgentSetup, targets)` installs the isolated `hexokit-grid` canary (`bin/hexokit-grid`, `bin/xk-grid`) without touching stable `hexokit`:
+
+- Probes managed `hexomux` (`!probeHexomuxStatus(ctx, home).Managed`) and managed `hexokit-grid` (`!probeHexokitGridStatus(ctx, home).Managed`).
+- When both are already completely managed, prints `hexokit-grid already installed.`, runs `runPostInstallSetup` unless `--dry-run`, and exits 0.
+- Under `--dry-run`, prints preview rows (`download hexomux-<latest>-<os>-<arch>.tar.gz (shllai/hexomux)` if needed, and `download hexokit-grid-<latest>-<os>-<arch>.tar.gz (shllai/hexokit)`) without disk or network writes.
+- Otherwise runs `runDirectInstallBatch` for `HexomuxSpec()` (when needed) and `hexokitGridTool.releaseSpec()`, prints `printSummaryTail`, and runs `runPostInstallSetup`. (i8rm)
 
 ## Post-install auto-run (`runPostInstallSetup`)
 
