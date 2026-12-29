@@ -2,8 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // TestRosterOrder pins the exact roster contract: importance-descending with
@@ -500,7 +505,7 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 			"(`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
 		}},
 		{"update", newUpdateCmd().Long, []string{
-			"Valid targets are shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop.",
+			"Valid targets are shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop, hexokit-grid.",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
 			"(`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
@@ -512,6 +517,101 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 			if !strings.Contains(long, w) {
 				t.Errorf("%s Long help must contain %q, got:\n%s", c.cmd, w, long)
 			}
+		}
+	}
+}
+
+func TestCanaryRoster_HexokitGridEntryAndResolution(t *testing.T) {
+	if len(CanaryRoster) != 1 || CanaryRoster[0].Name != releases.HexokitGridBinaryName {
+		t.Fatalf("CanaryRoster = %+v, want [hexokit-grid]", CanaryRoster)
+	}
+	if rosterHas(releases.HexokitGridBinaryName) {
+		t.Fatal("hexokit-grid must NOT be in Roster")
+	}
+
+	tool, ok := canaryTool(releases.HexokitGridBinaryName)
+	if !ok {
+		t.Fatal("canaryTool(hexokit-grid) = false")
+	}
+	if tool.Repo != releases.HexokitGridRepo || tool.PrereleaseMarker != releases.HexokitGridPrereleaseMarker {
+		t.Errorf("canary tool Repo/PrereleaseMarker = (%q, %q)", tool.Repo, tool.PrereleaseMarker)
+	}
+	if tool.brewManaged() || !tool.directManaged() {
+		t.Errorf("hexokit-grid brewManaged=%v directManaged=%v, want false/true", tool.brewManaged(), tool.directManaged())
+	}
+	if !slices.Equal(tool.Symlinks, []string{"hexokit-grid", "xk-grid"}) {
+		t.Errorf("Symlinks = %v, want [hexokit-grid xk-grid]", tool.Symlinks)
+	}
+	spec := tool.releaseSpec()
+	if spec.PrereleaseMarker != releases.HexokitGridPrereleaseMarker || spec.Repo != releases.HexokitGridRepo {
+		t.Errorf("releaseSpec = %+v", spec)
+	}
+
+	// canaryTool also matches alias xk-grid.
+	aliasTool, ok := canaryTool("xk-grid")
+	if !ok || aliasTool.Name != releases.HexokitGridBinaryName {
+		t.Errorf("canaryTool(xk-grid) = (%+v, %v), want hexokit-grid", aliasTool, ok)
+	}
+	if _, ok := canaryTool("hexokit"); ok {
+		t.Error("canaryTool must not match stable hexokit")
+	}
+
+	// resolveToolAlias resolves xk-grid silently (isLegacy=false).
+	canonical, isLegacy, ok := resolveToolAlias("xk-grid")
+	if !ok || isLegacy || canonical != "hexokit-grid" {
+		t.Errorf("resolveToolAlias(xk-grid) = (%q, %v, %v), want (hexokit-grid, false, true)", canonical, isLegacy, ok)
+	}
+
+	// resolveTargets accepts xk-grid and deduplicates with hexokit-grid.
+	selected, selfSelected, aliased, err := resolveTargets([]string{"xk-grid", "hexokit-grid", "wt"})
+	if err != nil {
+		t.Fatalf("resolveTargets err = %v", err)
+	}
+	if selfSelected || len(aliased) != 0 {
+		t.Errorf("selfSelected=%v aliased=%v, want false/empty", selfSelected, aliased)
+	}
+	if got := toolNames(selected); !slices.Equal(got, []string{"wt", "hexokit-grid"}) {
+		t.Errorf("selected = %v, want [wt hexokit-grid]", got)
+	}
+
+	// validTargets includes canonical hexokit-grid and never advertises xk-grid.
+	vt := validTargets()
+	if !strings.HasSuffix(vt, ", hexokit-grid") {
+		t.Errorf("validTargets = %q, want suffix ', hexokit-grid'", vt)
+	}
+	if strings.Contains(vt, "xk-grid") || strings.Contains(vt, "xk") {
+		t.Errorf("validTargets = %q, must not advertise xk or xk-grid", vt)
+	}
+}
+
+func TestSkill_ResolvesCanaryHexokitGrid(t *testing.T) {
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == "hexokit-grid" && slices.Equal(req.Args, []string{"skill"}) {
+			return proc.Result{Stdout: []byte("# hexokit-grid skill\n")}
+		}
+		if req.Name == "hexokit-grid" && slices.Equal(req.Args, []string{"skill", "grid"}) {
+			return proc.Result{Stdout: []byte("# grid topic\n")}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	for _, name := range []string{"hexokit-grid", "xk-grid"} {
+		var stdout, stderr bytes.Buffer
+		if err := runSkill(context.Background(), &stdout, &stderr, []string{name}); err != nil {
+			t.Fatalf("runSkill(%s) err = %v, stderr=%s", name, err, stderr.String())
+		}
+		if stdout.String() != "# hexokit-grid skill\n" {
+			t.Errorf("runSkill(%s) = %q", name, stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runSkill(context.Background(), &stdout, &stderr, []string{name, "grid"}); err != nil {
+			t.Fatalf("runSkill(%s, grid) err = %v, stderr=%s", name, err, stderr.String())
+		}
+		if stdout.String() != "# grid topic\n" {
+			t.Errorf("runSkill(%s, grid) = %q", name, stdout.String())
 		}
 	}
 }

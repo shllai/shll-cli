@@ -195,7 +195,7 @@ func writeSkillBundle(ctx context.Context, stdout, stderr io.Writer, name string
 		return writeShllOwnBundle(stdout, stderr)
 	}
 
-	tool, ok := rosterTool(name)
+	tool, ok := lookupManagedTool(name)
 	if !ok {
 		// Unknown name → usage error, exit 2 (the conformance exit-code convention).
 		// validTargets() includes shll, which IS a valid skill target here.
@@ -276,7 +276,7 @@ func writeSkillTopic(ctx context.Context, stdout, stderr io.Writer, name, topic 
 		return &errExitCode{code: usageExitCode}
 	}
 
-	tool, ok := rosterTool(name)
+	tool, ok := lookupManagedTool(name)
 	if !ok {
 		// Unknown name → usage error, exit 2 — same diagnostic as the one-arg form,
 		// checked before any subprocess. validTargets() includes shll.

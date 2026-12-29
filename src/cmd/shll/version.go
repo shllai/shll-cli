@@ -61,7 +61,26 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 		fmt.Fprintf(w, "%s\t%s\n", tool.Name, toolVersion(ctx, tool))
 	}
 	fmt.Fprintf(w, "%s\t%s\n", releases.HexomuxBinaryName, hexomuxVersion(ctx))
+	if home, err := releases.ManagedHome(); err == nil {
+		if gridVer, ok := hexokitGridVersion(ctx, home); ok {
+			fmt.Fprintf(w, "%s\t%s\n", releases.HexokitGridBinaryName, gridVer)
+		}
+	}
 	return w.Flush()
+}
+
+func hexokitGridVersion(ctx context.Context, home string) (string, bool) {
+	st := probeHexokitGridStatus(ctx, home)
+	if !st.Installed {
+		return "", false
+	}
+	if st.VersionOK && st.Version != "" {
+		return st.Version, true
+	}
+	if st.ManagedVersion != "" {
+		return notInstalledLabel, true
+	}
+	return "", false
 }
 
 func hexomuxVersion(ctx context.Context) string {

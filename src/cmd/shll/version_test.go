@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -707,4 +708,77 @@ func TestVersion_HexomuxRowCases(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestVersion_HexokitGridConditionalRow(t *testing.T) {
+	t.Run("omitted when absent", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		installFakeRunner(t, versionFake(nil, nil))
+		var stdout bytes.Buffer
+		if err := runVersion(context.Background(), &stdout); err != nil {
+			t.Fatalf("runVersion err = %v", err)
+		}
+		if strings.Contains(stdout.String(), releases.HexokitGridBinaryName) {
+			t.Errorf("hexokit-grid must be omitted when absent:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("emits normalized prerelease version when managed under SHLL_HOME", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		seedDirectInstall(t, home, releases.HexokitGridBinaryName, "4.1.0-grid.10", map[string]string{
+			releases.HexokitGridBinaryName: "grid",
+		}, releases.HexokitGridSpec().Symlinks)
+
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.10\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout bytes.Buffer
+		if err := runVersion(context.Background(), &stdout); err != nil {
+			t.Fatalf("runVersion err = %v", err)
+		}
+		lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
+		last := lines[len(lines)-1]
+		if !strings.HasPrefix(last, releases.HexokitGridBinaryName) || !strings.Contains(last, "v4.1.0-grid.10") {
+			t.Errorf("last row = %q, want hexokit-grid v4.1.0-grid.10\nfull:\n%s", last, stdout.String())
+		}
+	})
+
+	t.Run("emits normalized prerelease version when on PATH via xk-grid", func(t *testing.T) {
+		t.Setenv(releases.EnvShllHome, t.TempDir())
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.HexokitGridAliasName {
+				return "/usr/local/bin/xk-grid"
+			}
+			return ""
+		}
+
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == "/usr/local/bin/xk-grid" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout bytes.Buffer
+		if err := runVersion(context.Background(), &stdout); err != nil {
+			t.Fatalf("runVersion err = %v", err)
+		}
+		lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
+		last := lines[len(lines)-1]
+		if !strings.HasPrefix(last, releases.HexokitGridBinaryName) || !strings.Contains(last, "v4.1.0-grid.3") {
+			t.Errorf("last row = %q, want hexokit-grid v4.1.0-grid.3\nfull:\n%s", last, stdout.String())
+		}
+	})
 }

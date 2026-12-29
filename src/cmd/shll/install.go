@@ -16,16 +16,20 @@ import (
 	"github.com/shllai/shll-cli/internal/releases"
 )
 
-const installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
+const (
+	installToolNamesRejected  = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
+	canaryAlreadyInstalledMsg = "hexokit-grid already installed."
+)
 
 const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
 const hexomuxPreviewRepo = "shllai/" + releases.HexomuxRepo
+const hexokitGridPreviewRepo = "shllai/" + releases.HexokitGridRepo
 
 const tmuxPreviewVersionPlaceholder = "<latest>"
 
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "install",
+		Use:   "install [hexokit-grid]",
 		Short: "install every shll tool that isn't already installed",
 		Long: `Install every roster tool that isn't already installed.
 
@@ -36,6 +40,11 @@ and installs custom ` + "`shllai/tmux`" + ` (` + "`libexec/tmux/<ver>/`" + ` + `
 ` + "`tmux >= 3.8`" + ` or ` + "`hexomux`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `
 with zero Homebrew or sudo required.
+
+Opt-in canary install: pass ` + "`hexokit-grid`" + ` (or alias ` + "`xk-grid`" + `) to install the
+isolated HexoKit Grid canary (` + "`hexokit-grid`" + `, ` + "`xk-grid`" + `) alongside stable ` + "`hexokit`" + `,
+provisioning managed ` + "`hexomux`" + ` if missing. Bare ` + "`shll install`" + ` never installs
+` + "`hexokit-grid`" + `. Non-canary tool names are rejected.
 
 rk-desktop delegates to ` + "`rk desktop install`" + ` and is skipped cleanly with a note on
 unsupported platforms or headless Linux hosts (no DISPLAY / WAYLAND_DISPLAY).
@@ -95,8 +104,12 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	_ = noTrust // accepted compatibility no-op
 
 	if len(args) > 0 {
-		fmt.Fprintln(stderr, installToolNamesRejected)
-		return errSilent
+		canaryTargets, ok := resolveCanaryTargets(args)
+		if !ok {
+			fmt.Fprintln(stderr, installToolNamesRejected)
+			return errSilent
+		}
+		return runCanaryInstall(ctx, env, stdout, stderr, dryRun, noShellSetup, noAgentSetup, canaryTargets)
 	}
 
 	home, err := releases.ManagedHomeWithEnv(env)
@@ -263,6 +276,132 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		fmt.Fprintln(stdout)
 		printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
 	}
+
+	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
+
+	if anyFailed {
+		return errSilent
+	}
+	return nil
+}
+
+// resolveCanaryTargets returns deduplicated CanaryRoster tools iff every
+// positional arg names a canary tool (or its non-legacy alias). Any non-canary
+// arg returns (nil, false) so callers reject it before running probes.
+func resolveCanaryTargets(args []string) ([]Tool, bool) {
+	seen := make(map[string]bool, len(args))
+	var out []Tool
+	for _, a := range args {
+		t, ok := canaryTool(a)
+		if !ok {
+			return nil, false
+		}
+		if !seen[t.Name] {
+			seen[t.Name] = true
+			out = append(out, t)
+		}
+	}
+	return out, len(out) > 0
+}
+
+func runCanaryInstall(ctx context.Context, env func(string) string, stdout, stderr io.Writer, dryRun, noShellSetup, noAgentSetup bool, targets []Tool) error {
+	home, err := releases.ManagedHomeWithEnv(env)
+	if err != nil {
+		fmt.Fprintf(stderr, "shll install: %v\n", err)
+		return errSilent
+	}
+
+	needsHexomux := !probeHexomuxStatus(ctx, home).Managed
+	gridMissing := !probeHexokitGridStatus(ctx, home).Managed
+
+	var canaryMissing []Tool
+	if gridMissing {
+		canaryMissing = append(canaryMissing, targets...)
+	}
+
+	if !needsHexomux && len(canaryMissing) == 0 {
+		fmt.Fprintln(stdout, canaryAlreadyInstalledMsg)
+		if !dryRun {
+			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), noShellSetup, noAgentSetup)
+		}
+		return nil
+	}
+
+	if dryRun {
+		var rows []previewRow
+		if needsHexomux {
+			rows = append(rows, previewRow{
+				label: releases.HexomuxBinaryName,
+				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.HexomuxTarballPattern, tmuxPreviewVersionPlaceholder), hexomuxPreviewRepo),
+			})
+		}
+		for _, t := range canaryMissing {
+			rows = append(rows, previewRow{
+				label: t.Name,
+				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), hexokitGridPreviewRepo),
+			})
+		}
+		printInstallPreview(stdout, rows)
+		return nil
+	}
+
+	color := colorEnabled(stdout)
+	start := nowFunc()
+	progress := newProgressReporter(stderr, env)
+	defer progress.remove()
+
+	var reqs []releases.InstallRequest
+	if needsHexomux {
+		reqs = append(reqs, releases.InstallRequest{Spec: releases.HexomuxSpec()})
+	}
+	for _, t := range canaryMissing {
+		reqs = append(reqs, releases.InstallRequest{Spec: t.releaseSpec()})
+	}
+
+	total := len(reqs)
+	succeeded := 0
+	anyFailed := false
+	completed := 0
+	var progMu sync.Mutex
+
+	progress.set(0)
+	results := releases.InstallAll(ctx, home, reqs, func(ev releases.InstallEvent) {
+		if ev.Stage != "installed" && ev.Stage != "failed" {
+			return
+		}
+		progMu.Lock()
+		completed++
+		pct := completed * 100 / total
+		if ev.Stage == "failed" {
+			progress.errorState(pct)
+		} else {
+			progress.set(pct)
+		}
+		progMu.Unlock()
+	})
+
+	for i, res := range results {
+		pos := i + 1
+		if pos > 1 {
+			fmt.Fprintln(stdout)
+		}
+		printToolHeader(stdout, res.Name, pos, total, color)
+		if res.Err != nil {
+			anyFailed = true
+			fmt.Fprintf(stderr, "shll install: %s: %v\n", res.Name, res.Err)
+			continue
+		}
+		succeeded++
+		fmt.Fprintf(stdout, "installed %s %s\n", res.Name, res.Version)
+	}
+
+	if anyFailed {
+		progress.errorState(100)
+	} else {
+		progress.set(100)
+	}
+	fmt.Fprintln(stdout)
+	printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
 
 	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
 

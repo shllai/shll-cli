@@ -300,6 +300,9 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 	if !strings.Contains(stdout.String(), "Done — 10 of 10 tools succeeded") {
 		t.Errorf("stdout missing summary tail:\n%s", stdout.String())
 	}
+	if _, ok := releases.HexokitGridInstalled(home); ok {
+		t.Errorf("bare shll install must NOT install hexokit-grid")
+	}
 }
 
 func TestInstall_InstallsManagedTmuxUnconditionallyOverSystem38(t *testing.T) {
@@ -882,6 +885,192 @@ func TestInstall_InstallsManagedHexomuxOverSystemAndRepairsMissingDaemon(t *test
 		}
 		if _, err := os.Lstat(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
 			t.Fatalf("bin/hexomuxd symlink not repaired: %v", err)
+		}
+	})
+}
+
+func startCanaryReleaseServer(t *testing.T, gridTags []string, gridLatest string, includeHexomux bool) *httptest.Server {
+	t.Helper()
+	gridVer := strings.TrimPrefix(gridLatest, "v")
+	gridTarName := fmt.Sprintf("hexokit-grid-%s-linux-amd64.tar.gz", gridVer)
+	gridTar, gridSum := makeToolTarGz(t, map[string]string{
+		"hexokit-grid": "#!/bin/sh\necho hexokit-grid version " + gridLatest + "\n",
+	})
+
+	hmVer := testHexomuxVersion
+	hmTarName := fmt.Sprintf("hexomux-%s-linux-amd64.tar.gz", hmVer)
+	hmTar, hmSum := makeToolTarGz(t, map[string]string{
+		"hexomux":  "hm-" + hmVer,
+		"hexomuxd": "hmd-" + hmVer,
+	})
+
+	var srv *httptest.Server
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/repos/shllai/hexokit/releases":
+			w.Header().Set("Content-Type", "application/json")
+			var parts []string
+			for _, tag := range gridTags {
+				parts = append(parts, fmt.Sprintf(`{"tag_name":%q,"draft":false,"prerelease":true}`, tag))
+			}
+			_, _ = w.Write([]byte("[" + strings.Join(parts, ",") + "]"))
+		case "/shllai/hexokit/releases/download/" + gridLatest + "/checksums.txt":
+			fmt.Fprintf(w, "%s  %s\n", gridSum, gridTarName)
+		case "/shllai/hexokit/releases/download/" + gridLatest + "/" + gridTarName:
+			_, _ = w.Write(gridTar)
+		case "/shllai/hexomux/releases/latest":
+			if !includeHexomux {
+				http.NotFound(w, r)
+				return
+			}
+			w.Header().Set("Location", srv.URL+"/shllai/hexomux/releases/tag/v"+hmVer)
+			w.WriteHeader(http.StatusFound)
+		case "/shllai/hexomux/releases/download/v" + hmVer + "/checksums.txt":
+			fmt.Fprintf(w, "%s  %s\n", hmSum, hmTarName)
+		case "/shllai/hexomux/releases/download/v" + hmVer + "/" + hmTarName:
+			_, _ = w.Write(hmTar)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	restore := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
+	t.Cleanup(restore)
+	restorePlat := releases.SetPlatformForTest("linux", "amd64")
+	t.Cleanup(restorePlat)
+	return srv
+}
+
+func TestInstall_HexokitGridCanary(t *testing.T) {
+	t.Run("installs hexomux and hexokit-grid via canonical name without touching stable hexokit", func(t *testing.T) {
+		startCanaryReleaseServer(t, []string{"v4.1.0-grid.2", "v4.1.0-grid.10"}, "v4.1.0-grid.10", true)
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, []string{"hexokit-grid"}); err != nil {
+			t.Fatalf("runInstall(hexokit-grid) err = %v, stderr: %s", err, stderr.String())
+		}
+
+		if ver, ok := releases.HexomuxInstalled(home); !ok || ver != testHexomuxVersion {
+			t.Fatalf("HexomuxInstalled = (%q, %v), want (%q, true)", ver, ok, testHexomuxVersion)
+		}
+		if ver, ok := releases.HexokitGridInstalled(home); !ok || ver != "4.1.0-grid.10" {
+			t.Fatalf("HexokitGridInstalled = (%q, %v), want (4.1.0-grid.10, true)", ver, ok)
+		}
+		if _, ok := releases.InstalledVersion(home, "hexokit", "hexokit"); ok {
+			t.Errorf("stable hexokit must NOT be installed by canary install")
+		}
+		if !strings.Contains(stdout.String(), "installed hexomux "+testHexomuxVersion) ||
+			!strings.Contains(stdout.String(), "installed hexokit-grid 4.1.0-grid.10") {
+			t.Errorf("unexpected stdout:\n%s", stdout.String())
+		}
+
+		// Idempotent re-run when both managed hexomux and hexokit-grid are present.
+		gridBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		hmBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == hmBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+			}
+			if req.Name == gridBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.10\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+		stdout.Reset()
+		stderr.Reset()
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, []string{"xk-grid"}); err != nil {
+			t.Fatalf("re-run install(xk-grid) err = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), canaryAlreadyInstalledMsg) {
+			t.Errorf("re-run should print %q, got:\n%s", canaryAlreadyInstalledMsg, stdout.String())
+		}
+	})
+
+	t.Run("accepts xk-grid alias and deduplicates", func(t *testing.T) {
+		startCanaryReleaseServer(t, []string{"v4.1.0-grid.3"}, "v4.1.0-grid.3", true)
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedManagedHexomux(t, home, testHexomuxVersion)
+
+		hmBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == hmBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, []string{"xk-grid", "hexokit-grid"}); err != nil {
+			t.Fatalf("runInstall(xk-grid, hexokit-grid) err = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "Done — 1 of 1 tools succeeded") {
+			t.Errorf("expected deduplicated 1 of 1 install, got:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("dry-run previews hexomux and hexokit-grid without writing", func(t *testing.T) {
+		restorePlat := releases.SetPlatformForTest("linux", "amd64")
+		defer restorePlat()
+
+		env, dir := installEnvDir(t, "/bin/zsh", "export FOO=bar\n")
+		home := filepath.Join(dir, "shll-home")
+
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		f := &fakeRunner{}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, true, false, false, false, []string{"hexokit-grid"}); err != nil {
+			t.Fatalf("runInstall --dry-run err = %v", err)
+		}
+		out := stdout.String()
+		for _, want := range []string{
+			"Would install 2 tools:",
+			"hexomux-<latest>-linux-amd64.tar.gz (shllai/hexomux)",
+			"hexokit-grid-<latest>-linux-amd64.tar.gz (shllai/hexokit)",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("dry-run missing %q:\n%s", want, out)
+			}
+		}
+		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("dry-run must not create %s", home)
+		}
+	})
+
+	t.Run("mixed canary and non-canary args still rejected", func(t *testing.T) {
+		f := &fakeRunner{}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		cmd := newRootCmd()
+		cmd.SetOut(&stdout)
+		cmd.SetErr(&stderr)
+		cmd.SetArgs([]string{"install", "hexokit-grid", "hop"})
+		if code := translateExit(cmd.Execute()); code != 1 {
+			t.Fatalf("exit code = %d, want 1", code)
+		}
+		if !strings.Contains(stderr.String(), installToolNamesRejected) || stdout.Len() != 0 {
+			t.Errorf("stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+		if len(f.recordedCalls()) != 0 {
+			t.Errorf("expected zero subprocess calls on rejected args, got %+v", f.recordedCalls())
 		}
 	})
 }

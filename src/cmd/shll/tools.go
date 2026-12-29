@@ -118,6 +118,9 @@ type Tool struct {
 	// downloads (e.g. "hexokit-{os}-{arch}.tar.gz"). Empty for delegated tools
 	// such as rk-desktop.
 	Tarball string
+	// PrereleaseMarker identifies GitHub prerelease tags when non-empty (e.g.
+	// "-grid." for hexokit-grid). Empty uses /releases/latest redirects.
+	PrereleaseMarker string
 	// Binaries lists the executable filenames expected inside the extracted
 	// tarball root (e.g. {"fab", "fab-kit"}).
 	Binaries []string
@@ -198,11 +201,12 @@ func (t Tool) releaseSpec() releases.ToolSpec {
 		})
 	}
 	return releases.ToolSpec{
-		Name:           t.Name,
-		Repo:           t.Repo,
-		TarballPattern: t.Tarball,
-		Binaries:       append([]string(nil), t.Binaries...),
-		Symlinks:       symlinks,
+		Name:             t.Name,
+		Repo:             t.Repo,
+		PrereleaseMarker: t.PrereleaseMarker,
+		TarballPattern:   t.Tarball,
+		Binaries:         append([]string(nil), t.Binaries...),
+		Symlinks:         symlinks,
 	}
 }
 
@@ -249,13 +253,18 @@ const shellPlaceholder = "<shell>"
 // only). Retire an entry when the alias is no longer worth carrying.
 var legacyAliases = map[string]string{"rk": "hexokit", "run-kit": "hexokit"}
 
-// resolveToolAlias maps a current non-legacy alias (Tool.Aliases, e.g. `xk`) or
-// a prior legacy alias (legacyAliases, e.g. `rk`, `run-kit`) to its canonical
-// Roster tool name. isLegacy is true only for legacyAliases hits, so callers
-// such as resolveTargets emit rename notices for legacy names while resolving
-// current aliases silently.
+// resolveToolAlias maps a current non-legacy alias (Tool.Aliases, e.g. `xk`,
+// `xk-grid`) or a prior legacy alias (legacyAliases, e.g. `rk`, `run-kit`) to
+// its canonical Roster or CanaryRoster tool name. isLegacy is true only for
+// legacyAliases hits, so callers such as resolveTargets emit rename notices for
+// legacy names while resolving current aliases silently.
 func resolveToolAlias(name string) (canonical string, isLegacy bool, ok bool) {
 	for _, t := range Roster {
+		if slices.Contains(t.Aliases, name) {
+			return t.Name, false, true
+		}
+	}
+	for _, t := range CanaryRoster {
 		if slices.Contains(t.Aliases, name) {
 			return t.Name, false, true
 		}
@@ -324,6 +333,26 @@ var Roster = []Tool{
 	{Name: "tu", Formula: formulaPrefix + "tu", ShellInit: []string{"tu", "shell-init", shellPlaceholder}, Update: []string{"tu", "update"}, Repo: "tu", Tarball: "tu-go-{os}-{arch}.tar.gz", Binaries: []string{"tu"}, Symlinks: []string{"tu"}, Description: "Token-usage tracker for AI coding CLIs", SkillHint: "AI token-usage tracking"},
 	{Name: "hop", Formula: formulaPrefix + "hop", ShellInit: []string{"hop", "shell-init", shellPlaceholder}, Update: []string{"hop", "update"}, Repo: "hop", Tarball: "hop-{os}-{arch}.tar.gz", Binaries: []string{"hop"}, Symlinks: []string{"hop"}, Description: "Fast directory/project jumping across worktrees", SkillHint: "directory/project jumping"},
 }
+
+// hexokitGridToolName is the canonical name for the opt-in HexoKit Grid canary.
+const hexokitGridToolName = releases.HexokitGridBinaryName
+
+var hexokitGridTool = Tool{
+	Name:             hexokitGridToolName,
+	Repo:             releases.HexokitGridRepo,
+	Aliases:          []string{releases.HexokitGridAliasName},
+	PrereleaseMarker: releases.HexokitGridPrereleaseMarker,
+	Tarball:          releases.HexokitGridTarballPattern,
+	Binaries:         []string{releases.HexokitGridBinaryName},
+	Symlinks:         []string{releases.HexokitGridBinaryName, releases.HexokitGridAliasName},
+	Update:           []string{hexokitGridToolName, "update"},
+	PostUpdate:       []string{hexokitGridToolName, "update", postSwapFlag},
+	Description:      "HexoKit Grid canary — opt-in mixed-surface Grid UI on hexomux (side-by-side with stable hexokit)",
+}
+
+// CanaryRoster holds opt-in canary tools managed side-by-side with Roster.
+// Kept separate from Roster so default stable installs and sweeps stay untouched.
+var CanaryRoster = []Tool{hexokitGridTool}
 
 // shllTargetToken is the literal positional argument that selects shll itself as
 // an upgrade target for `shll update <tool...>` (e.g. `shll update shll`). shll is
@@ -421,7 +450,7 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			wanted[canonical] = true
 			continue
 		}
-		if rosterHas(a) {
+		if rosterHas(a) || canaryHas(a) {
 			wanted[a] = true
 			continue
 		}
@@ -432,14 +461,54 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			plural(len(unknown)), quoteJoin(unknown), validTargets())
 	}
 
-	// Return the selected Tools in Roster order (not arg order) so the subset is
-	// always processed in roster order, matching the whole-roster contract.
+	// Return the selected Tools in Roster order (followed by CanaryRoster order)
+	// so the subset is always processed deterministically regardless of arg order.
 	for _, t := range Roster {
 		if wanted[t.Name] {
 			selected = append(selected, t)
 		}
 	}
+	for _, t := range CanaryRoster {
+		if wanted[t.Name] {
+			selected = append(selected, t)
+		}
+	}
 	return selected, selfSelected, aliased, nil
+}
+
+// canaryHas reports whether name is a canonical CanaryRoster tool name.
+func canaryHas(name string) bool {
+	for _, t := range CanaryRoster {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// canaryTool returns the CanaryRoster Tool matching canonical Name or a
+// non-legacy Alias (e.g. "hexokit-grid" or "xk-grid").
+func canaryTool(name string) (Tool, bool) {
+	for _, t := range CanaryRoster {
+		if t.Name == name || slices.Contains(t.Aliases, name) {
+			return t, true
+		}
+	}
+	return Tool{}, false
+}
+
+// lookupManagedTool returns the Tool matching canonical name across Roster and
+// CanaryRoster.
+func lookupManagedTool(name string) (Tool, bool) {
+	if t, ok := rosterTool(name); ok {
+		return t, true
+	}
+	for _, t := range CanaryRoster {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	return Tool{}, false
 }
 
 // rosterHas reports whether name is a Roster tool name. Source of truth is the live
@@ -464,12 +533,15 @@ func rosterTool(name string) (Tool, bool) {
 }
 
 // validTargets returns the comma-separated list of valid target names for an error
-// message — the Roster names, prefixed with shll. Derived from the
-// live Roster so it stays in sync.
+// message — the Roster names, prefixed with shll and suffixed with canonical
+// CanaryRoster names. Derived from the live Roster/CanaryRoster so it stays in sync.
 func validTargets() string {
-	names := make([]string, 1, len(Roster)+1)
+	names := make([]string, 1, len(Roster)+len(CanaryRoster)+1)
 	names[0] = shllTargetToken
 	for _, t := range Roster {
+		names = append(names, t.Name)
+	}
+	for _, t := range CanaryRoster {
 		names = append(names, t.Name)
 	}
 	return strings.Join(names, ", ")

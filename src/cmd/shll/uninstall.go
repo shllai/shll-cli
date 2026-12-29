@@ -39,11 +39,13 @@ const (
 )
 
 const (
-	shllFarewellMsg       = "shll has been uninstalled. Reinstall the toolkit with: curl -fsSL https://shll.ai/install | sh"
-	hexokitDaemonStopHint = "Before removal, run 'hexokit daemon stop' if you want to stop the HexoKit daemon."
-	shellUnwireHint       = "Before removal, run 'shll setup shell --uninstall' if you want to remove shell integration."
-	agentUnwireHint       = "Before removal, run 'shll setup agent --uninstall' if you want to remove agent skills and hooks."
-	shellManualUnwireFmt  = "To remove shell integration manually, delete the block from '%s' through '%s' (or the legacy block from '%s' through '%s') in your shell startup file."
+	shllFarewellMsg           = "shll has been uninstalled. Reinstall the toolkit with: curl -fsSL https://shll.ai/install | sh"
+	hexokitDaemonStopHint     = "Before removal, run 'hexokit daemon stop' if you want to stop the HexoKit daemon."
+	hexokitGridDaemonStopHint = "Before removal, run 'hexokit-grid daemon stop' if you want to stop the HexoKit Grid daemon."
+	hexokitGridDesktopHint    = "If installed, HexoKit Grid.app / desktop shell is managed separately (run 'xk-grid desktop uninstall' on Linux, or move HexoKit Grid.app to the Trash on macOS)."
+	shellUnwireHint           = "Before removal, run 'shll setup shell --uninstall' if you want to remove shell integration."
+	agentUnwireHint           = "Before removal, run 'shll setup agent --uninstall' if you want to remove agent skills and hooks."
+	shellManualUnwireFmt      = "To remove shell integration manually, delete the block from '%s' through '%s' (or the legacy block from '%s' through '%s') in your shell startup file."
 )
 
 type uninstallTarget struct {
@@ -57,16 +59,21 @@ type uninstallTarget struct {
 
 func newUninstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "uninstall",
+		Use:   "uninstall [hexokit-grid]",
 		Short: "Remove the HexoKit toolkit, including shll",
 		Long: `Uninstall the HexoKit toolkit.
 
 shll uninstall removes every direct-installed roster tool
 (` + "`hexokit`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `), managed ` + "`tmux`" + ` and
 managed ` + "`hexomux`" + ` (` + "`hexomux`" + `, ` + "`hexomuxd`" + `, when installed under shll's managed root),
-and ` + "`shll`" + ` itself. When Homebrew is present and legacy ` + "`sahil87/tap/*`" + ` formulas
-remain installed, those are removed too. The desktop app is managed separately.
+any installed ` + "`hexokit-grid`" + ` canary, and ` + "`shll`" + ` itself. When Homebrew is present and
+legacy ` + "`sahil87/tap/*`" + ` formulas remain installed, those are removed too. The desktop
+app is managed separately.
 ` + desktopUninstallGuidance + `
+
+Targeted canary removal: pass ` + "`hexokit-grid`" + ` (or alias ` + "`xk-grid`" + `) to remove ONLY
+the Grid canary (` + "`hexokit-grid`" + `, ` + "`xk-grid`" + `) while leaving stable ` + "`hexokit`" + `,
+` + "`hexomux`" + `, ` + "`tmux`" + `, and ` + "`shll`" + ` untouched. Non-canary tool names are rejected.
 
 shll uninstall prints a removal plan and optional cleanup steps to run before
 removal, then asks for confirmation (` + "`Proceed? [y/N]`" + `). Pass ` + "`--yes`" + ` (or ` + "`-y`" + `) to skip the prompt.
@@ -91,8 +98,12 @@ func runUninstall(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer
 	}
 
 	if len(args) > 0 {
-		fmt.Fprintln(stderr, uninstallToolNamesRejected)
-		return errSilent
+		canaryTargets, ok := resolveCanaryTargets(args)
+		if !ok {
+			fmt.Fprintln(stderr, uninstallToolNamesRejected)
+			return errSilent
+		}
+		return runCanaryUninstall(stdin, stdout, stderr, dryRun, yes, canaryTargets)
 	}
 
 	home, err := releases.ManagedHome()
@@ -222,6 +233,12 @@ func collectDirectUninstallTargets(home string) []uninstallTarget {
 				isDirect: true,
 				hasInit:  len(t.ShellInit) > 0,
 			})
+		}
+	}
+
+	for _, t := range CanaryRoster {
+		if target, ok := collectDirectCanaryTarget(home, t); ok {
+			targets = append(targets, target)
 		}
 	}
 
@@ -384,6 +401,7 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 	showShellHint := false
 	showAgentHint := false
 	stopDaemon := false
+	stopGridDaemon := false
 	for _, a := range actionable {
 		pad := strings.Repeat(" ", width-len(a.tool.Name))
 		version := a.version
@@ -398,9 +416,14 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 		showShellHint = showShellHint || a.isSelf || a.hasInit
 		showAgentHint = showAgentHint || a.isSelf || a.tool.Name == hexokitToolName
 		stopDaemon = stopDaemon || a.tool.Name == hexokitToolName
+		stopGridDaemon = stopGridDaemon || a.tool.Name == hexokitGridToolName
 	}
 	if stopDaemon {
 		fmt.Fprintln(stdout, hexokitDaemonStopHint)
+	}
+	if stopGridDaemon {
+		fmt.Fprintln(stdout, hexokitGridDaemonStopHint)
+		fmt.Fprintln(stdout, hexokitGridDesktopHint)
 	}
 	if showShellHint {
 		fmt.Fprintln(stdout, shellUnwireHint)
@@ -408,6 +431,96 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 	if showAgentHint {
 		fmt.Fprintln(stdout, agentUnwireHint)
 	}
+}
+
+func collectDirectCanaryTarget(home string, t Tool) (uninstallTarget, bool) {
+	if home == "" {
+		return uninstallTarget{}, false
+	}
+	if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
+		return uninstallTarget{
+			tool:     t,
+			version:  ver,
+			symlinks: t.Symlinks,
+			isDirect: true,
+		}, true
+	}
+	if _, err := os.Stat(releases.ToolLibexecDir(home, t.Name)); err == nil {
+		return uninstallTarget{
+			tool:     t,
+			symlinks: t.Symlinks,
+			isDirect: true,
+		}, true
+	}
+	marker := filepath.ToSlash(filepath.Join("libexec", t.Name)) + "/"
+	for _, sym := range t.Symlinks {
+		if target, err := os.Readlink(filepath.Join(releases.BinDir(home), sym)); err == nil &&
+			strings.Contains(filepath.ToSlash(target), marker) {
+			return uninstallTarget{
+				tool:     t,
+				symlinks: t.Symlinks,
+				isDirect: true,
+			}, true
+		}
+	}
+	return uninstallTarget{}, false
+}
+
+func runCanaryUninstall(stdin io.Reader, stdout, stderr io.Writer, dryRun, yes bool, canaryTools []Tool) error {
+	home, err := releases.ManagedHome()
+	if err != nil {
+		fmt.Fprintf(stderr, "shll uninstall: %v\n", err)
+		return errSilent
+	}
+
+	var targets []uninstallTarget
+	for _, t := range canaryTools {
+		if target, ok := collectDirectCanaryTarget(home, t); ok {
+			targets = append(targets, target)
+		}
+	}
+	if len(targets) == 0 {
+		fmt.Fprintln(stdout, uninstallNothingMsg)
+		return nil
+	}
+
+	if dryRun {
+		printMixedUninstallPreview(stdout, home, targets, nil)
+		return nil
+	}
+
+	printRemovalPlan(stdout, targets)
+
+	if !yes {
+		if !stdinIsTTY(stdin) {
+			fmt.Fprintln(stderr, uninstallNoTTYHint)
+			return errSilent
+		}
+		if !confirmProceed(stdin, stdout) {
+			fmt.Fprintln(stdout, uninstallAbortedMsg)
+			return nil
+		}
+	}
+
+	start := nowFunc()
+	removed := 0
+	anyFailed := false
+	for _, d := range targets {
+		if err := removeDirectTarget(home, d); err != nil {
+			fmt.Fprintf(stderr, uninstallDirectFailedFmt+"\n", d.tool.Name, err)
+			anyFailed = true
+			continue
+		}
+		removed++
+	}
+	releases.RemoveEmptyManagedDirs(home)
+
+	fmt.Fprintln(stdout)
+	printSummaryTail(stdout, removed, len(targets), nowFunc().Sub(start), colorEnabled(stdout))
+	if anyFailed {
+		return errSilent
+	}
+	return nil
 }
 
 func confirmProceed(stdin io.Reader, stdout io.Writer) bool {

@@ -1375,3 +1375,169 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 		}
 	})
 }
+
+func TestDoctor_HexokitGridRow(t *testing.T) {
+	seedGrid := func(t *testing.T, home, ver string) {
+		t.Helper()
+		seedDirectInstall(t, home, releases.HexokitGridBinaryName, ver, map[string]string{
+			releases.HexokitGridBinaryName: "grid-" + ver,
+		}, releases.HexokitGridSpec().Symlinks)
+	}
+
+	t.Run("omitted when absent", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		installFakeRunner(t, doctorFake(nil))
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		if _, ok := resultByTool(results)[releases.HexokitGridBinaryName]; ok {
+			t.Fatalf("hexokit-grid must be omitted when absent")
+		}
+	})
+
+	t.Run("managed hexokit-grid OK in text and JSON", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		home := filepath.Join(dir, "shll-home")
+		seedGrid(t, home, "4.1.0-grid.10")
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.10\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor --json err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != len(Roster)+4 || results[len(results)-1].Tool != releases.HexokitGridBinaryName {
+			t.Fatalf("expected hexokit-grid as last of %d rows, got %+v", len(Roster)+4, results)
+		}
+		gr := resultByTool(results)[releases.HexokitGridBinaryName]
+		if gr.Status != markerOK || gr.Version != "v4.1.0-grid.10" || gr.Source != releases.HexokitGridSourceManaged || !gr.OnPath || !gr.VersionOK || gr.ShellInit {
+			t.Errorf("hexokit-grid json = %+v", gr)
+		}
+
+		stdout.Reset()
+		if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor text err = %v", err)
+		}
+		if !lineHas(stdout.String(), releases.HexokitGridBinaryName, "v4.1.0-grid.10") ||
+			!lineHas(stdout.String(), releases.HexokitGridBinaryName, releases.HexokitGridSourceManaged) {
+			t.Errorf("expected hexokit-grid OK in text:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("system hexokit-grid OK in text and JSON", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			switch name {
+			case "tmux":
+				return "/usr/bin/tmux"
+			case releases.HexomuxBinaryName:
+				return "/usr/local/bin/hexomux"
+			case releases.HexokitGridBinaryName:
+				return "/usr/local/bin/hexokit-grid"
+			default:
+				return ""
+			}
+		}
+
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == "/usr/local/bin/hexokit-grid" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor --json err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		gr := resultByTool(results)[releases.HexokitGridBinaryName]
+		if gr.Status != markerOK || gr.Version != "v4.1.0-grid.3" || gr.Source != releases.HexokitGridSourceSystem || !gr.OnPath || !gr.VersionOK {
+			t.Errorf("system hexokit-grid json = %+v", gr)
+		}
+	})
+
+	t.Run("unreportable hexokit-grid --version FAILs with exit 1", func(t *testing.T) {
+		for _, state := range []doctorVersionState{dvUnreportable, dvEmpty} {
+			dir := writeWiredRC(t)
+			home := filepath.Join(dir, "shll-home")
+			seedGrid(t, home, "4.1.0-grid.3")
+			managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+			installFakeRunner(t, doctorFake(map[string]doctorVersionState{managedBin: state}))
+
+			var stdout, stderr bytes.Buffer
+			err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
+			if !errors.Is(err, errSilent) {
+				t.Fatalf("state %d: err = %v, want errSilent", state, err)
+			}
+			var results []doctorResult
+			if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+				t.Fatal(err)
+			}
+			gr := resultByTool(results)[releases.HexokitGridBinaryName]
+			if gr.Status != markerFail || !gr.OnPath || gr.VersionOK || gr.Suggestion != suggestHexokitGridUnreportable {
+				t.Errorf("state %d: hexokit-grid json = %+v", state, gr)
+			}
+		}
+	})
+
+	t.Run("missing bin/xk-grid alias symlink FAILs with exit 1", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		home := filepath.Join(dir, "shll-home")
+		seedGrid(t, home, "4.1.0-grid.3")
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexokitGridAliasName)); err != nil {
+			t.Fatal(err)
+		}
+		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("err = %v, want errSilent", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		gr := resultByTool(results)[releases.HexokitGridBinaryName]
+		if gr.Status != markerFail || !gr.OnPath || !gr.VersionOK || gr.Version != "v4.1.0-grid.3" || gr.Suggestion != suggestHexokitGridAliasMissing {
+			t.Errorf("missing xk-grid json = %+v", gr)
+		}
+	})
+}
