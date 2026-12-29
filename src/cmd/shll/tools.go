@@ -115,12 +115,9 @@ type Tool struct {
 	// brew-managed tools. See ToolProbe.
 	Probe *ToolProbe
 	// Tarball is the platform tarball filename pattern for direct GitHub Release
-	// downloads (e.g. "hexokit-{os}-{arch}.tar.gz"). Empty for delegated tools
-	// such as rk-desktop.
+	// downloads (e.g. "hexokit-{os}-{arch}.tar.gz" or "grid-{version}-{os}-{arch}.tar.gz").
+	// Empty for delegated tools such as rk-desktop.
 	Tarball string
-	// PrereleaseMarker identifies GitHub prerelease tags when non-empty (e.g.
-	// "-grid." for hexokit-grid). Empty uses /releases/latest redirects.
-	PrereleaseMarker string
 	// Binaries lists the executable filenames expected inside the extracted
 	// tarball root (e.g. {"fab", "fab-kit"}).
 	Binaries []string
@@ -156,11 +153,14 @@ type ToolProbe struct {
 	AbsentValue string
 }
 
-// brewManaged reports whether the tool has a Homebrew formula (Formula non-empty).
-// The delegated (non-brew) seam is the inverse: brewManaged()==false means
-// install/update delegate to Install/Update argvs and detection goes through
-// Probe, with no formula for any brew helper.
+// brewManaged reports whether the tool has a legacy Homebrew formula (Formula
+// non-empty). Direct-only tools (such as grid and gmux) and delegated tools
+// (rk-desktop) carry no Formula.
 func (t Tool) brewManaged() bool { return t.Formula != "" }
+
+// delegated reports whether the tool delegates install/update/probe through a
+// sibling CLI (Probe non-nil — today rk-desktop via `rk desktop ...`).
+func (t Tool) delegated() bool { return t.Probe != nil }
 
 // directManaged reports whether the tool is installed and updated directly from
 // GitHub Releases (Tarball non-empty). Delegated tools (rk-desktop) return false.
@@ -201,12 +201,11 @@ func (t Tool) releaseSpec() releases.ToolSpec {
 		})
 	}
 	return releases.ToolSpec{
-		Name:             t.Name,
-		Repo:             t.Repo,
-		PrereleaseMarker: t.PrereleaseMarker,
-		TarballPattern:   t.Tarball,
-		Binaries:         append([]string(nil), t.Binaries...),
-		Symlinks:         symlinks,
+		Name:           t.Name,
+		Repo:           t.Repo,
+		TarballPattern: t.Tarball,
+		Binaries:       append([]string(nil), t.Binaries...),
+		Symlinks:       symlinks,
 	}
 }
 
@@ -253,18 +252,13 @@ const shellPlaceholder = "<shell>"
 // only). Retire an entry when the alias is no longer worth carrying.
 var legacyAliases = map[string]string{"rk": "hexokit", "run-kit": "hexokit"}
 
-// resolveToolAlias maps a current non-legacy alias (Tool.Aliases, e.g. `xk`,
-// `xk-grid`) or a prior legacy alias (legacyAliases, e.g. `rk`, `run-kit`) to
-// its canonical Roster or CanaryRoster tool name. isLegacy is true only for
-// legacyAliases hits, so callers such as resolveTargets emit rename notices for
-// legacy names while resolving current aliases silently.
+// resolveToolAlias maps a current non-legacy alias (Tool.Aliases, e.g. `xk`)
+// or a prior legacy alias (legacyAliases, e.g. `rk`, `run-kit`) to its
+// canonical Roster tool name. isLegacy is true only for legacyAliases hits, so
+// callers such as resolveTargets emit rename notices for legacy names while
+// resolving current aliases silently.
 func resolveToolAlias(name string) (canonical string, isLegacy bool, ok bool) {
 	for _, t := range Roster {
-		if slices.Contains(t.Aliases, name) {
-			return t.Name, false, true
-		}
-	}
-	for _, t := range CanaryRoster {
 		if slices.Contains(t.Aliases, name) {
 			return t.Name, false, true
 		}
@@ -326,6 +320,7 @@ func printAliasNotices(stdout io.Writer, aliased []string) {
 var Roster = []Tool{
 	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", Aliases: []string{"xk"}, LegacyNames: []string{"rk", "run-kit"}, Tarball: "hexokit-{os}-{arch}.tar.gz", Binaries: []string{"hexokit"}, Symlinks: []string{"hexokit", "xk", "rk", "run-kit"}, PostUpdate: []string{"hexokit", "update", "--post-swap"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `xk code exec` (`xk` short alias; `rk` stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively to display visuals in a browser, to proxy a local http port, to push a notification, to run VS Code commands with `xk code exec`, or to drive/screenshot the host GUI (`gui`). The user may view this session remotely via HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; same before publishing an artifact or hosted page. For a HexoKit tutorial, tour, or onboarding, read `shll skill hexokit tutorial`; for saving/handing over context, scheduling/reminders, or restoring sessions, read `shll skill hexokit` + `context`/`cron`/`restore`."},
 	{Name: "rk-desktop", Update: []string{rkBinary, "desktop", "update"}, Install: []string{rkBinary, "desktop", "install"}, Probe: &ToolProbe{Argv: []string{rkBinary, "desktop", "status"}, LinePrefix: "Installed:", AbsentValue: "not installed"}, Repo: "hexokit", Description: "HexoKit desktop viewer shell — companion app for macOS and graphical Linux, managed via `rk desktop install`/`rk desktop update`", SkillHint: "desktop viewer shell"},
+	{Name: releases.GridBinaryName, Update: []string{releases.GridBinaryName, "update"}, Repo: releases.GridRepo, Tarball: releases.GridTarballPattern, Binaries: []string{releases.GridBinaryName}, Symlinks: []string{releases.GridBinaryName}, PostUpdate: []string{releases.GridBinaryName, "update", postSwapFlag}, Description: "Grid — mixed-surface workspace dashboard on gmux (side-by-side with HexoKit)", SkillHint: "grid workspaces"},
 	{Name: "fab-kit", Formula: formulaPrefix + "fab-kit", Update: []string{"fab-kit", "update"}, Skill: []string{"fab", "skill"}, Repo: "fab-kit", Tarball: "brew-{os}-{arch}.tar.gz", Binaries: []string{"fab", "fab-kit"}, Symlinks: []string{"fab", "fab-kit"}, Description: "Spec-driven workspace & workflow toolkit (the `fab` CLI)", SkillHint: "spec-driven workflows"},
 	{Name: "gig", Formula: formulaPrefix + "gig", Update: []string{"gig", "update"}, Repo: "gig", Tarball: "gig-{os}-{arch}.tar.gz", Binaries: []string{"gig"}, Symlinks: []string{"gig"}, Description: "Agent CLI roster — which agent CLI, model and effort plays each role, and how to start it", SkillHint: "agent CLI roles and presets"},
 	{Name: "wt", Formula: formulaPrefix + "wt", ShellInit: []string{"wt", "shell-init", shellPlaceholder}, Update: []string{"wt", "update"}, Repo: "wt", Tarball: "wt-{os}-{arch}.tar.gz", Binaries: []string{"wt"}, Symlinks: []string{"wt"}, Description: "Git worktree management — create, list, open, delete worktrees", SkillHint: "git worktrees"},
@@ -334,25 +329,25 @@ var Roster = []Tool{
 	{Name: "hop", Formula: formulaPrefix + "hop", ShellInit: []string{"hop", "shell-init", shellPlaceholder}, Update: []string{"hop", "update"}, Repo: "hop", Tarball: "hop-{os}-{arch}.tar.gz", Binaries: []string{"hop"}, Symlinks: []string{"hop"}, Description: "Fast directory/project jumping across worktrees", SkillHint: "directory/project jumping"},
 }
 
-// hexokitGridToolName is the canonical name for the opt-in HexoKit Grid canary.
-const hexokitGridToolName = releases.HexokitGridBinaryName
+// gridToolName is the canonical Roster name for stable shllai/grid.
+const gridToolName = releases.GridBinaryName
 
-var hexokitGridTool = Tool{
-	Name:             hexokitGridToolName,
-	Repo:             releases.HexokitGridRepo,
-	Aliases:          []string{releases.HexokitGridAliasName},
-	PrereleaseMarker: releases.HexokitGridPrereleaseMarker,
-	Tarball:          releases.HexokitGridTarballPattern,
-	Binaries:         []string{releases.HexokitGridBinaryName},
-	Symlinks:         []string{releases.HexokitGridBinaryName, releases.HexokitGridAliasName},
-	Update:           []string{hexokitGridToolName, "update"},
-	PostUpdate:       []string{hexokitGridToolName, "update", postSwapFlag},
-	Description:      "HexoKit Grid canary — opt-in mixed-surface Grid UI on hexomux (side-by-side with stable hexokit)",
+// gmuxToolName is the canonical managed engine name for stable shllai/gmux.
+const gmuxToolName = releases.GmuxBinaryName
+
+var gmuxTool = Tool{
+	Name:        releases.GmuxBinaryName,
+	Repo:        releases.GmuxRepo,
+	Tarball:     releases.GmuxTarballPattern,
+	Binaries:    []string{releases.GmuxBinaryName, releases.GmuxDaemonName},
+	Symlinks:    []string{releases.GmuxBinaryName, releases.GmuxDaemonName},
+	Description: "gmux — standalone Rust terminal multiplexer (`gmux` + `gmuxd`)",
 }
 
-// CanaryRoster holds opt-in canary tools managed side-by-side with Roster.
-// Kept separate from Roster so default stable installs and sweeps stay untouched.
-var CanaryRoster = []Tool{hexokitGridTool}
+// ManagedEngines holds shll-managed runtime engines provisioned unconditionally
+// outside Roster that also support targeted per-tool commands (`shll update gmux`,
+// `shll changelog gmux`).
+var ManagedEngines = []Tool{gmuxTool}
 
 // shllTargetToken is the literal positional argument that selects shll itself as
 // an upgrade target for `shll update <tool...>` (e.g. `shll update shll`). shll is
@@ -450,7 +445,7 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			wanted[canonical] = true
 			continue
 		}
-		if rosterHas(a) || canaryHas(a) {
+		if rosterHas(a) || engineHas(a) {
 			wanted[a] = true
 			continue
 		}
@@ -461,14 +456,14 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			plural(len(unknown)), quoteJoin(unknown), validTargets())
 	}
 
-	// Return the selected Tools in Roster order (followed by CanaryRoster order)
+	// Return the selected Tools in Roster order (followed by ManagedEngines order)
 	// so the subset is always processed deterministically regardless of arg order.
 	for _, t := range Roster {
 		if wanted[t.Name] {
 			selected = append(selected, t)
 		}
 	}
-	for _, t := range CanaryRoster {
+	for _, t := range ManagedEngines {
 		if wanted[t.Name] {
 			selected = append(selected, t)
 		}
@@ -476,9 +471,9 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 	return selected, selfSelected, aliased, nil
 }
 
-// canaryHas reports whether name is a canonical CanaryRoster tool name.
-func canaryHas(name string) bool {
-	for _, t := range CanaryRoster {
+// engineHas reports whether name is a canonical ManagedEngines tool name.
+func engineHas(name string) bool {
+	for _, t := range ManagedEngines {
 		if t.Name == name {
 			return true
 		}
@@ -486,24 +481,13 @@ func canaryHas(name string) bool {
 	return false
 }
 
-// canaryTool returns the CanaryRoster Tool matching canonical Name or a
-// non-legacy Alias (e.g. "hexokit-grid" or "xk-grid").
-func canaryTool(name string) (Tool, bool) {
-	for _, t := range CanaryRoster {
-		if t.Name == name || slices.Contains(t.Aliases, name) {
-			return t, true
-		}
-	}
-	return Tool{}, false
-}
-
 // lookupManagedTool returns the Tool matching canonical name across Roster and
-// CanaryRoster.
+// ManagedEngines.
 func lookupManagedTool(name string) (Tool, bool) {
 	if t, ok := rosterTool(name); ok {
 		return t, true
 	}
-	for _, t := range CanaryRoster {
+	for _, t := range ManagedEngines {
 		if t.Name == name {
 			return t, true
 		}
@@ -534,14 +518,14 @@ func rosterTool(name string) (Tool, bool) {
 
 // validTargets returns the comma-separated list of valid target names for an error
 // message — the Roster names, prefixed with shll and suffixed with canonical
-// CanaryRoster names. Derived from the live Roster/CanaryRoster so it stays in sync.
+// ManagedEngines names. Derived from the live Roster/ManagedEngines so it stays in sync.
 func validTargets() string {
-	names := make([]string, 1, len(Roster)+len(CanaryRoster)+1)
+	names := make([]string, 1, len(Roster)+len(ManagedEngines)+1)
 	names[0] = shllTargetToken
 	for _, t := range Roster {
 		names = append(names, t.Name)
 	}
-	for _, t := range CanaryRoster {
+	for _, t := range ManagedEngines {
 		names = append(names, t.Name)
 	}
 	return strings.Join(names, ", ")

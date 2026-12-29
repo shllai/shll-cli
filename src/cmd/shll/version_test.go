@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -33,19 +32,19 @@ func versionFake(installedFormulas map[string]bool, versions map[string]string) 
 	formulaByName := map[string]string{}
 	var delegated *Tool
 	for _, t := range Roster {
-		if t.brewManaged() {
-			formulaByName[t.Name] = t.Formula
-		} else {
+		if t.delegated() {
 			t := t
 			delegated = &t
+		} else {
+			formulaByName[t.Name] = installKey(t)
 		}
 	}
 	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		// Simulate ErrNotFound for tools whose formula isn't installed.
-		if formula, ok := formulaByName[req.Name]; ok && !installedFormulas[formula] {
+		// Simulate ErrNotFound for tools whose key isn't installed.
+		if key, ok := formulaByName[req.Name]; ok && !installedFormulas[key] {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
-		if req.Name == releases.HexomuxBinaryName && !installedFormulas[releases.HexomuxBinaryName] {
+		if req.Name == releases.GmuxBinaryName && !installedFormulas[releases.GmuxBinaryName] {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
 		// Delegated probe: `rk desktop status`. rk itself stays on the simulated
@@ -74,8 +73,8 @@ func TestVersion_AllInstalled(t *testing.T) {
 		installed[installKey(tool)] = true
 		versions[tool.Name] = tool.Name + " v0.1.0\n"
 	}
-	installed[releases.HexomuxBinaryName] = true
-	versions[releases.HexomuxBinaryName] = "hexomux version v0.1.3\n"
+	installed[releases.GmuxBinaryName] = true
+	versions[releases.GmuxBinaryName] = "gmux version v0.1.4\n"
 	installFakeRunner(t, versionFake(installed, versions))
 
 	prevVer := version
@@ -108,9 +107,9 @@ func TestVersion_AllInstalled(t *testing.T) {
 			t.Errorf("line %d = %q, must not contain raw %q after normalization", i+1, lines[i+1], tool.Name+" v0.1.0")
 		}
 	}
-	hexomuxLine := lines[len(lines)-1]
-	if !strings.HasPrefix(hexomuxLine, "hexomux") || !strings.Contains(hexomuxLine, "v0.1.3") || strings.Contains(hexomuxLine, "hexomux version") {
-		t.Errorf("hexomux line = %q, want normalized v0.1.3", hexomuxLine)
+	gmuxLine := lines[len(lines)-1]
+	if !strings.HasPrefix(gmuxLine, "gmux") || !strings.Contains(gmuxLine, "v0.1.4") || strings.Contains(gmuxLine, "gmux version") {
+		t.Errorf("gmux line = %q, want normalized v0.1.4", gmuxLine)
 	}
 }
 
@@ -655,30 +654,47 @@ func TestProbeToolVersion_AllNamesMissingIsErrNotFound(t *testing.T) {
 	}
 }
 
-func TestVersion_HexomuxRowCases(t *testing.T) {
+func TestVersion_GmuxAndGridRowCases(t *testing.T) {
 	cases := []struct {
 		name string
+		bin  string
 		res  proc.Result
 		want string
 	}{
 		{
-			name: "conformant hexomux version v0.1.3",
-			res:  proc.Result{Stdout: []byte("hexomux version v0.1.3\n")},
-			want: "v0.1.3",
+			name: "conformant gmux version v0.1.4",
+			bin:  releases.GmuxBinaryName,
+			res:  proc.Result{Stdout: []byte("gmux version v0.1.4\n")},
+			want: "v0.1.4",
 		},
 		{
-			name: "missing hexomux",
+			name: "missing gmux",
+			bin:  releases.GmuxBinaryName,
 			res:  proc.Result{Err: proc.ErrNotFound},
 			want: notInstalledLabel,
 		},
 		{
-			name: "timeout",
+			name: "gmux timeout",
+			bin:  releases.GmuxBinaryName,
 			res:  proc.Result{Err: context.DeadlineExceeded},
 			want: notInstalledLabel,
 		},
 		{
-			name: "empty output",
+			name: "gmux empty output",
+			bin:  releases.GmuxBinaryName,
 			res:  proc.Result{Stdout: []byte("  \n")},
+			want: notInstalledLabel,
+		},
+		{
+			name: "conformant grid version v0.1.0",
+			bin:  releases.GridBinaryName,
+			res:  proc.Result{Stdout: []byte("grid version v0.1.0\n")},
+			want: "v0.1.0",
+		},
+		{
+			name: "missing grid",
+			bin:  releases.GridBinaryName,
+			res:  proc.Result{Err: proc.ErrNotFound},
 			want: notInstalledLabel,
 		},
 	}
@@ -686,7 +702,7 @@ func TestVersion_HexomuxRowCases(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-				if req.Name == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+				if req.Name == tc.bin && len(req.Args) == 1 && req.Args[0] == "--version" {
 					return tc.res
 				}
 				return proc.Result{Err: proc.ErrNotFound}
@@ -696,89 +712,19 @@ func TestVersion_HexomuxRowCases(t *testing.T) {
 			if err := runVersion(context.Background(), &stdout); err != nil {
 				t.Fatalf("runVersion err = %v", err)
 			}
-			var hexomuxLine string
+			var gotLine string
 			for _, line := range strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n") {
-				if strings.HasPrefix(line, "hexomux") {
-					hexomuxLine = line
+				if strings.HasPrefix(line, tc.bin+" ") || strings.HasPrefix(line, tc.bin+"\t") {
+					gotLine = line
 					break
 				}
 			}
-			if hexomuxLine == "" || !strings.Contains(hexomuxLine, tc.want) {
-				t.Fatalf("hexomux line = %q, want to contain %q\nfull output:\n%s", hexomuxLine, tc.want, stdout.String())
+			if gotLine == "" || !strings.Contains(gotLine, tc.want) {
+				t.Fatalf("%s line = %q, want to contain %q\nfull output:\n%s", tc.bin, gotLine, tc.want, stdout.String())
+			}
+			if strings.Contains(stdout.String(), "hexomux") || strings.Contains(stdout.String(), "hexokit-grid") {
+				t.Errorf("version output must not contain legacy hexomux or hexokit-grid:\n%s", stdout.String())
 			}
 		})
 	}
-}
-
-func TestVersion_HexokitGridConditionalRow(t *testing.T) {
-	t.Run("omitted when absent", func(t *testing.T) {
-		t.Setenv(releases.EnvShllHome, t.TempDir())
-		prevPath := proc.Path
-		t.Cleanup(func() { proc.Path = prevPath })
-		proc.Path = func(string) string { return "" }
-
-		installFakeRunner(t, versionFake(nil, nil))
-		var stdout bytes.Buffer
-		if err := runVersion(context.Background(), &stdout); err != nil {
-			t.Fatalf("runVersion err = %v", err)
-		}
-		if strings.Contains(stdout.String(), releases.HexokitGridBinaryName) {
-			t.Errorf("hexokit-grid must be omitted when absent:\n%s", stdout.String())
-		}
-	})
-
-	t.Run("emits normalized prerelease version when managed under SHLL_HOME", func(t *testing.T) {
-		home := t.TempDir()
-		t.Setenv(releases.EnvShllHome, home)
-		seedDirectInstall(t, home, releases.HexokitGridBinaryName, "4.1.0-grid.10", map[string]string{
-			releases.HexokitGridBinaryName: "grid",
-		}, releases.HexokitGridSpec().Symlinks)
-
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
-		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.10\n")}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}})
-
-		var stdout bytes.Buffer
-		if err := runVersion(context.Background(), &stdout); err != nil {
-			t.Fatalf("runVersion err = %v", err)
-		}
-		lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-		last := lines[len(lines)-1]
-		if !strings.HasPrefix(last, releases.HexokitGridBinaryName) || !strings.Contains(last, "v4.1.0-grid.10") {
-			t.Errorf("last row = %q, want hexokit-grid v4.1.0-grid.10\nfull:\n%s", last, stdout.String())
-		}
-	})
-
-	t.Run("emits normalized prerelease version when on PATH via xk-grid", func(t *testing.T) {
-		t.Setenv(releases.EnvShllHome, t.TempDir())
-		prevPath := proc.Path
-		t.Cleanup(func() { proc.Path = prevPath })
-		proc.Path = func(name string) string {
-			if name == releases.HexokitGridAliasName {
-				return "/usr/local/bin/xk-grid"
-			}
-			return ""
-		}
-
-		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == "/usr/local/bin/xk-grid" && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}})
-
-		var stdout bytes.Buffer
-		if err := runVersion(context.Background(), &stdout); err != nil {
-			t.Fatalf("runVersion err = %v", err)
-		}
-		lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-		last := lines[len(lines)-1]
-		if !strings.HasPrefix(last, releases.HexokitGridBinaryName) || !strings.Contains(last, "v4.1.0-grid.3") {
-			t.Errorf("last row = %q, want hexokit-grid v4.1.0-grid.3\nfull:\n%s", last, stdout.String())
-		}
-	})
 }

@@ -52,19 +52,21 @@ const (
 	suggestUnreportableFmt = "installed but '%s --version' failed — try 'shll update %s' (or 'shll install')"
 	// suggestTmuxBelowFloorFmt takes the installed tmux version.
 	suggestTmuxBelowFloorFmt = "tmux %s is below 3.8 — run 'shll install'"
-	// suggestHexomuxUnreportable is printed when hexomux is present on PATH or
-	// in managed layout but `hexomux --version` fails, times out, or prints no
+	// suggestGmuxUnreportable is printed when gmux is present on PATH or
+	// in managed layout but `gmux --version` fails, times out, or prints no
 	// version token.
-	suggestHexomuxUnreportable = "installed but 'hexomux --version' failed — try 'shll update' (or 'shll install')"
-	// suggestHexomuxDaemonMissing is printed when managed hexomux is present but
-	// its companion hexomuxd binary or bin/hexomuxd symlink is missing.
-	suggestHexomuxDaemonMissing = "hexomuxd companion binary missing — run 'shll install'"
-	// suggestHexokitGridUnreportable is printed when hexokit-grid is present
-	// on PATH or in managed layout but `hexokit-grid --version` fails.
-	suggestHexokitGridUnreportable = "installed but 'hexokit-grid --version' failed — try 'shll update hexokit-grid' (or 'shll install hexokit-grid')"
-	// suggestHexokitGridAliasMissing is printed when managed hexokit-grid is
-	// present without its bin/xk-grid alias symlink.
-	suggestHexokitGridAliasMissing = "xk-grid alias symlink missing — run 'shll install hexokit-grid'"
+	suggestGmuxUnreportable = "installed but 'gmux --version' failed — try 'shll update gmux' (or 'shll install')"
+	// suggestGmuxDaemonMissing is printed when managed gmux is present but
+	// its companion gmuxd binary or bin/gmuxd symlink is missing/colliding.
+	suggestGmuxDaemonMissing = "gmuxd companion binary missing — run 'shll install'"
+	// suggestGridUnreportable is printed when grid is present on PATH or in
+	// managed layout but `grid --version` fails.
+	suggestGridUnreportable = "installed but 'grid --version' failed — try 'shll update grid' (or 'shll install')"
+	// suggestGridLinkBroken is printed when managed libexec/grid exists but
+	// bin/grid is missing or collides with a non-managed file.
+	suggestGridLinkBroken = "managed grid symlink missing or broken — run 'shll install'"
+	// suggestPathCollisionFmt takes (binary name, shadowing path, shll bin dir).
+	suggestPathCollisionFmt = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
 	// tool whose probe reports absent — there is no formula to brew-install, so
 	// the suggestion names the tool's delegated install argv (e.g. `rk desktop
@@ -127,8 +129,8 @@ tool, doctor checks that (1) the binary is on PATH, (2) it reports a version,
 (4) — for tools that ship shell integration (hexokit, wt, tu, hop) — shll's
 composed shell-init eval block is present in your rc file. rk-desktop is
 checked through ` + "`rk desktop status`" + `. doctor also checks that tmux >= 3.8 and
-hexomux (+ hexomuxd when managed) are available (reporting version, source:
-system or shll-managed, and hexokit_features when supported).
+gmux (+ gmuxd when managed) are available (reporting version, source:
+system or shll-managed, PATH shadow collisions, and hexokit_features when supported).
 
 Each tool gets one line with an OK / WARN / FAIL marker; non-OK lines carry an
 actionable suggestion. A missing or non-running binary is FAIL; an installed tool
@@ -180,10 +182,13 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 	results = append(results, shllDoctorResult(env))
 	for _, tool := range Roster {
 		var res doctorResult
-		if tool.brewManaged() {
-			res = evaluateTool(ctx, home, tool, fact, trust)
-		} else {
+		switch {
+		case tool.delegated():
 			res = evaluateDelegatedTool(ctx, tool)
+		case tool.Name == releases.GridBinaryName:
+			res = evaluateGrid(ctx, home)
+		default:
+			res = evaluateTool(ctx, home, tool, fact, trust)
 		}
 		if res.Status == markerFail {
 			anyFail = true
@@ -195,17 +200,11 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		anyFail = true
 	}
 	results = append(results, tmuxRes)
-	hexomuxRes := evaluateHexomux(ctx, home)
-	if hexomuxRes.Status == markerFail {
+	gmuxRes := evaluateGmux(ctx, home)
+	if gmuxRes.Status == markerFail {
 		anyFail = true
 	}
-	results = append(results, hexomuxRes)
-	if gridRes, ok := evaluateHexokitGrid(ctx, home); ok {
-		if gridRes.Status == markerFail {
-			anyFail = true
-		}
-		results = append(results, gridRes)
-	}
+	results = append(results, gmuxRes)
 
 	var renderErr error
 	if jsonOut {
@@ -541,38 +540,48 @@ func evaluateTmux(ctx context.Context, home string) doctorResult {
 	}
 }
 
-func evaluateHexomux(ctx context.Context, home string) doctorResult {
-	st := probeHexomuxStatus(ctx, home)
+func evaluateGrid(ctx context.Context, home string) doctorResult {
+	st := probeGridStatus(ctx, home)
 	if !st.Installed {
 		return doctorResult{
-			Tool:       releases.HexomuxBinaryName,
+			Tool:       releases.GridBinaryName,
 			Status:     markerFail,
 			Suggestion: suggestMissing,
 		}
 	}
+	if st.ManagedVersion != "" && !st.LinkValid {
+		return doctorResult{
+			Tool:       releases.GridBinaryName,
+			Status:     markerFail,
+			Source:     st.Source,
+			OnPath:     false,
+			VersionOK:  false,
+			Suggestion: suggestGridLinkBroken,
+		}
+	}
 	if !st.VersionOK {
 		return doctorResult{
-			Tool:       releases.HexomuxBinaryName,
+			Tool:       releases.GridBinaryName,
 			Status:     markerFail,
 			Source:     st.Source,
 			OnPath:     true,
 			VersionOK:  false,
-			Suggestion: suggestHexomuxUnreportable,
+			Suggestion: suggestGridUnreportable,
 		}
 	}
-	if st.ManagedVersion != "" && !st.DaemonPresent {
+	if st.Managed && st.ShadowedBy != "" {
 		return doctorResult{
-			Tool:       releases.HexomuxBinaryName,
-			Status:     markerFail,
+			Tool:       releases.GridBinaryName,
+			Status:     markerWarn,
 			Version:    st.Version,
 			Source:     st.Source,
 			OnPath:     true,
 			VersionOK:  true,
-			Suggestion: suggestHexomuxDaemonMissing,
+			Suggestion: fmt.Sprintf(suggestPathCollisionFmt, st.ShadowedBy, releases.GridBinaryName, releases.BinDir(home)),
 		}
 	}
 	return doctorResult{
-		Tool:      releases.HexomuxBinaryName,
+		Tool:      releases.GridBinaryName,
 		Status:    markerOK,
 		Version:   st.Version,
 		Source:    st.Source,
@@ -581,40 +590,66 @@ func evaluateHexomux(ctx context.Context, home string) doctorResult {
 	}
 }
 
-func evaluateHexokitGrid(ctx context.Context, home string) (doctorResult, bool) {
-	st := probeHexokitGridStatus(ctx, home)
+func evaluateGmux(ctx context.Context, home string) doctorResult {
+	st := probeGmuxStatus(ctx, home)
 	if !st.Installed {
-		return doctorResult{}, false
+		return doctorResult{
+			Tool:       releases.GmuxBinaryName,
+			Status:     markerFail,
+			Suggestion: suggestMissing,
+		}
 	}
 	if !st.VersionOK {
 		return doctorResult{
-			Tool:       releases.HexokitGridBinaryName,
+			Tool:       releases.GmuxBinaryName,
 			Status:     markerFail,
 			Source:     st.Source,
 			OnPath:     true,
 			VersionOK:  false,
-			Suggestion: suggestHexokitGridUnreportable,
-		}, true
+			Suggestion: suggestGmuxUnreportable,
+		}
 	}
-	if st.ManagedVersion != "" && !st.AliasPresent {
+	if st.ManagedVersion != "" && !st.DaemonPresent {
 		return doctorResult{
-			Tool:       releases.HexokitGridBinaryName,
+			Tool:       releases.GmuxBinaryName,
 			Status:     markerFail,
 			Version:    st.Version,
 			Source:     st.Source,
 			OnPath:     true,
 			VersionOK:  true,
-			Suggestion: suggestHexokitGridAliasMissing,
-		}, true
+			Suggestion: suggestGmuxDaemonMissing,
+		}
+	}
+	if st.Managed && st.ShadowedBy != "" {
+		return doctorResult{
+			Tool:       releases.GmuxBinaryName,
+			Status:     markerWarn,
+			Version:    st.Version,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  true,
+			Suggestion: fmt.Sprintf(suggestPathCollisionFmt, st.ShadowedBy, releases.GmuxBinaryName, releases.BinDir(home)),
+		}
+	}
+	if st.Managed && st.DaemonShadowedBy != "" {
+		return doctorResult{
+			Tool:       releases.GmuxBinaryName,
+			Status:     markerWarn,
+			Version:    st.Version,
+			Source:     st.Source,
+			OnPath:     true,
+			VersionOK:  true,
+			Suggestion: fmt.Sprintf(suggestPathCollisionFmt, st.DaemonShadowedBy, releases.GmuxDaemonName, releases.BinDir(home)),
+		}
 	}
 	return doctorResult{
-		Tool:      releases.HexokitGridBinaryName,
+		Tool:      releases.GmuxBinaryName,
 		Status:    markerOK,
 		Version:   st.Version,
 		Source:    st.Source,
 		OnPath:    true,
 		VersionOK: true,
-	}, true
+	}
 }
 
 func renderDoctorText(stdout io.Writer, results []doctorResult) error {

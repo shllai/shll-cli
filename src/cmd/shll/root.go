@@ -6,12 +6,12 @@ import (
 
 const rootLong = `shll — meta-CLI for the HexoKit toolkit.
 
-shll composes operations that span every per-tool CLI (hop, wt, fab-kit, hexokit, tu, idea)
+shll composes operations that span every per-tool CLI (hexokit, grid, fab-kit, gig, wt, idea, tu, hop)
 so you have one entry point for cross-toolkit concerns.
 
 Subcommands:
-  shll doctor                 verify every shll tool and tmux >= 3.8 are installed, runnable, and wired (read-only)
-  shll install                install every shll tool that isn't already installed (direct GitHub Releases, plus managed shllai/tmux)
+  shll doctor                 verify every shll tool, tmux >= 3.8, and gmux are installed, runnable, and wired (read-only)
+  shll install                install every shll tool that isn't already installed (direct GitHub Releases, plus managed shllai/tmux and shllai/gmux)
   shll update                 install missing tools and upgrade shll + the toolkit from GitHub Releases
   shll check-updates          check which shll tools have updates available (read-only)
   shll uninstall              remove the managed toolkit (and any legacy Homebrew formulas), including shll

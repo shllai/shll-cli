@@ -67,6 +67,7 @@ const SAMPLE_MAP = {
 
 const SAMPLE_RELEASES = {
   hexokit: 'v4.0.1',
+  grid: 'v0.1.0',
   'fab-kit': 'v2.34.0',
   'shll-cli': 'v0.3.12',
   tu: 'v1.4.2',
@@ -75,7 +76,7 @@ const SAMPLE_RELEASES = {
   hop: 'v0.8.3',
   gig: 'v0.4.0',
   tmux: 'v3.8a-hk3',
-  hexomux: 'v0.1.3',
+  gmux: 'v0.1.4',
 };
 
 function mapWith(patch) {
@@ -84,11 +85,13 @@ function mapWith(patch) {
 
 test('validatePolicy accepts repo versions-policy.json and rejects malformed entries', () => {
   const policy = validatePolicy(REPO_POLICY);
-  assert.equal(Object.keys(policy).length, 11);
+  assert.equal(Object.keys(policy).length, 12);
   assert.deepEqual(policy['run-kit'], { notify: 'minor', envelope: 'hexokit', formula: 'hexokit' });
   assert.deepEqual(policy.shll, { notify: 'patch', envelope: 'shll-cli', formula: 'shll' });
+  assert.deepEqual(policy.grid, { notify: 'minor' });
   assert.deepEqual(policy.tmux, { notify: 'minor' });
-  assert.deepEqual(policy.hexomux, { notify: 'minor' });
+  assert.deepEqual(policy.gmux, { notify: 'minor' });
+  assert.equal(policy.hexomux, undefined);
 
   assert.throws(() => validatePolicy({}), /non-empty/);
   assert.throws(() => validatePolicy([]), /non-empty/);
@@ -98,13 +101,15 @@ test('validatePolicy accepts repo versions-policy.json and rejects malformed ent
   assert.throws(() => validatePolicy({ shll: { notify: 'patch', envelope: '../bad' } }), /envelope/);
 });
 
-test('uniqueReposFromPolicy deduplicates run-kit and hexokit to 10 unique repos', () => {
+test('uniqueReposFromPolicy deduplicates run-kit and hexokit to 11 unique repos', () => {
   const repos = uniqueReposFromPolicy(validatePolicy(REPO_POLICY));
-  assert.equal(repos.length, 10);
+  assert.equal(repos.length, 11);
   assert.ok(repos.includes('hexokit'));
+  assert.ok(repos.includes('grid'));
   assert.ok(repos.includes('shll-cli'));
   assert.ok(repos.includes('tmux'));
-  assert.ok(repos.includes('hexomux'));
+  assert.ok(repos.includes('gmux'));
+  assert.ok(!repos.includes('hexomux'));
   assert.ok(!repos.includes('run-kit'));
   assert.ok(!repos.includes('shll'));
 });
@@ -133,12 +138,13 @@ test('buildVersionsManifest emits schema 1 JSON and fails closed on missing or i
 
   assert.equal(manifest.schema, 1);
   assert.equal(manifest.generated_at, '2026-12-17T05:06:07Z');
-  assert.equal(Object.keys(manifest.tools).length, 11);
+  assert.equal(Object.keys(manifest.tools).length, 12);
   assert.deepEqual(manifest.tools.hexokit, { latest: '4.0.1', notify: 'minor', formula: 'hexokit' });
   assert.deepEqual(manifest.tools['run-kit'], { latest: '4.0.1', notify: 'minor', formula: 'hexokit' });
+  assert.deepEqual(manifest.tools.grid, { latest: '0.1.0', notify: 'minor', formula: 'grid' });
   assert.deepEqual(manifest.tools.shll, { latest: '0.3.12', notify: 'patch', formula: 'shll' });
   assert.deepEqual(manifest.tools.tmux, { latest: '3.8a-hk3', notify: 'minor', formula: 'tmux' });
-  assert.deepEqual(manifest.tools.hexomux, { latest: '0.1.3', notify: 'minor', formula: 'hexomux' });
+  assert.deepEqual(manifest.tools.gmux, { latest: '0.1.4', notify: 'minor', formula: 'gmux' });
 
   const missingGig = { ...SAMPLE_RELEASES };
   delete missingGig.gig;
@@ -360,15 +366,15 @@ test('integration: happy path emits full site, deduplicates GitHub API, forwards
     { GITHUB_TOKEN: 'test-secret-token' },
   );
   assert.equal(res.status, 0, res.stderr);
-  assert.match(res.stdout, /11 tools.*2 agent copies/);
+  assert.match(res.stdout, /12 tools.*2 agent copies/);
 
   // map.keep isolation: hexokit.com must NEVER be asked for /install, /link, or /versions.json.
   for (const forbidden of ['/install', '/link', '/versions.json']) {
     assert.ok(!hexokit.requests.includes(forbidden), `hexokit.com must not receive request for ${forbidden}`);
   }
 
-  // GitHub API: 10 unique repos (run-kit shares hexokit), Bearer token forwarded.
-  assert.equal(gh.requests.length, 10);
+  // GitHub API: 11 unique repos (run-kit shares hexokit), Bearer token forwarded.
+  assert.equal(gh.requests.length, 11);
   assert.ok(gh.requests.every((r) => r.auth === 'Bearer test-secret-token'));
 
   // Emitted artifacts match local sources & schema-1 versions.json.

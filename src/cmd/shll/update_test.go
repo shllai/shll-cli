@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,8 +12,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -182,15 +179,18 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	if ver, ok := releases.InstalledVersion(home, "hop", "hop"); !ok || ver != "0.2.0" {
 		t.Errorf("hop InstalledVersion = (%q, %v), want 0.2.0", ver, ok)
 	}
-	// shll, tmux, and hexomux installed directly.
+	// shll, tmux, gmux, and grid installed directly.
 	if ver, ok := releases.InstalledVersion(home, "shll", "shll"); !ok || ver != "0.9.0" {
 		t.Errorf("shll InstalledVersion = (%q, %v), want 0.9.0", ver, ok)
 	}
 	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != testTmuxVersion {
 		t.Errorf("tmux InstalledVersion = (%q, %v), want %s", ver, ok, testTmuxVersion)
 	}
-	if ver, ok := releases.HexomuxInstalled(home); !ok || ver != testHexomuxVersion {
-		t.Errorf("HexomuxInstalled = (%q, %v), want %s", ver, ok, testHexomuxVersion)
+	if ver, ok := releases.GmuxInstalled(home); !ok || ver != testGmuxVersion {
+		t.Errorf("GmuxInstalled = (%q, %v), want %s", ver, ok, testGmuxVersion)
+	}
+	if ver, ok := releases.GridInstalled(home); !ok || ver != testGridVersion {
+		t.Errorf("GridInstalled = (%q, %v), want %s", ver, ok, testGridVersion)
 	}
 	// hexokit post-swap hook ran.
 	hkBin := filepath.Join(releases.BinDir(home), "hexokit")
@@ -1030,9 +1030,9 @@ func TestUpdate_ManagedTmuxUnconditionalOverSystem38(t *testing.T) {
 	env, dir := installWiredEnvDir(t)
 	home := filepath.Join(dir, "shll-home")
 
-	// Pre-seed all roster tools + shll + hexomux at latest so only managed tmux needs installation.
+	// Pre-seed all roster tools + shll + gmux at latest so only managed tmux needs installation.
 	seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-new"}, shllSelf.releaseSpec().Symlinks)
-	seedManagedHexomux(t, home, testHexomuxVersion)
+	seedManagedGmux(t, home, testGmuxVersion)
 	for _, tool := range Roster {
 		if !tool.directManaged() {
 			continue
@@ -1045,8 +1045,11 @@ func TestUpdate_ManagedTmuxUnconditionalOverSystem38(t *testing.T) {
 		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
 			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
 		}
-		if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
-			return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+		if filepath.Base(req.Name) == releases.GmuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Stdout: []byte("gmux version v" + testGmuxVersion + "\n")}
+		}
+		if filepath.Base(req.Name) == releases.GridBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
 		}
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
@@ -1074,7 +1077,7 @@ func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
 	setupRosterAtLatest := func(t *testing.T, home string, assets map[string]fakeAssetSpec) {
 		t.Helper()
 		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-new"}, shllSelf.releaseSpec().Symlinks)
-		seedManagedHexomux(t, home, testHexomuxVersion)
+		seedManagedGmux(t, home, testGmuxVersion)
 		for _, tool := range Roster {
 			if !tool.directManaged() {
 				continue
@@ -1142,8 +1145,11 @@ func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
 				if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "-V" {
 					return proc.Result{Stdout: []byte("tmux " + tc.beforeVer + "\n")}
 				}
-				if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
-					return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+				if filepath.Base(req.Name) == releases.GmuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+					return proc.Result{Stdout: []byte("gmux version v" + testGmuxVersion + "\n")}
+				}
+				if filepath.Base(req.Name) == releases.GridBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+					return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
 				}
 				if isRkDesktopProbe(req) {
 					return rkDesktopStatusResult(true)
@@ -1212,7 +1218,7 @@ func TestUpdate_BrewWithoutTapSkipsLegacyProbes(t *testing.T) {
 			if tc.seedExisting {
 				seedDirectInstall(t, home, "shll", "0.8.0", map[string]string{"shll": "shll-v8"}, shllSelf.releaseSpec().Symlinks)
 				seedDirectInstall(t, home, "tmux", "3.8a-hk1", map[string]string{"tmux": "tmux-v38"}, releases.TmuxSpec().Symlinks)
-				seedManagedHexomux(t, home, testHexomuxVersion)
+				seedManagedGmux(t, home, testGmuxVersion)
 				for _, tool := range Roster {
 					if !tool.directManaged() {
 						continue
@@ -1234,14 +1240,17 @@ func TestUpdate_BrewWithoutTapSkipsLegacyProbes(t *testing.T) {
 					t.Errorf("unexpected brew call when sahil87/tap is absent: brew %v", req.Args)
 					return proc.Result{ExitCode: 1, Stderr: []byte("Error: No available formula\n")}
 				}
-				if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
+				if (filepath.Base(req.Name) == hexokitToolName || filepath.Base(req.Name) == gridToolName) && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
 					return proc.Result{Stdout: []byte("  --post-swap\n")}
 				}
-				if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--post-swap" {
+				if (filepath.Base(req.Name) == hexokitToolName || filepath.Base(req.Name) == gridToolName) && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--post-swap" {
 					return proc.Result{}
 				}
-				if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
-					return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+				if filepath.Base(req.Name) == releases.GmuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+					return proc.Result{Stdout: []byte("gmux version v" + testGmuxVersion + "\n")}
+				}
+				if filepath.Base(req.Name) == releases.GridBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+					return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
 				}
 				if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 					return proc.Result{ExitCode: 1, Stderr: []byte("Error: xk desktop requires a graphical display on Linux\n")}
@@ -1367,8 +1376,8 @@ func TestUpdate_SelfReexecHandoff(t *testing.T) {
 		if _, ok := releases.InstalledVersion(home, "tmux", "tmux"); ok {
 			t.Fatalf("tmux should not have been installed before re-exec")
 		}
-		if _, ok := releases.HexomuxInstalled(home); ok {
-			t.Fatalf("hexomux should not have been installed before re-exec")
+		if _, ok := releases.GmuxInstalled(home); ok {
+			t.Fatalf("gmux should not have been installed before re-exec")
 		}
 
 		wantMsg := "Updated shll 0.3.11 -> 0.3.16 — re-running with the new shll to finish updating..."
@@ -1615,7 +1624,7 @@ func TestUpdate_ConditionalAgentSkillRefresh(t *testing.T) {
 			seedDirectInstall(t, home, tool.Name, a.version, a.files, tool.releaseSpec().Symlinks)
 		}
 		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux-old"}, releases.TmuxSpec().Symlinks)
-		seedManagedHexomux(t, home, testHexomuxVersion)
+		seedManagedGmux(t, home, testGmuxVersion)
 	}
 
 	makeFakeRunner := func() *fakeRunner {
@@ -1623,8 +1632,11 @@ func TestUpdate_ConditionalAgentSkillRefresh(t *testing.T) {
 			if req.Name == brewBinary {
 				return proc.Result{Err: proc.ErrNotFound}
 			}
-			if filepath.Base(req.Name) == releases.HexomuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
+			if filepath.Base(req.Name) == releases.GmuxBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("gmux version v" + testGmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == releases.GridBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
 			}
 			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
 				return proc.Result{Stdout: []byte("  --post-swap\n")}
@@ -1879,595 +1891,4 @@ func TestUpdate_XkAliasResolvesWithoutRenameNotice(t *testing.T) {
 	if strings.Contains(stdout.String(), "is now hexokit") || strings.Contains(stderr.String(), "is now hexokit") {
 		t.Errorf("xk is a non-legacy alias and must not emit a rename notice:\nstdout=%s\nstderr=%s", stdout.String(), stderr.String())
 	}
-}
-
-func TestUpdate_ManagedHexomuxLifecycleAndDigest(t *testing.T) {
-	setupRosterAtLatest := func(t *testing.T, home string, assets map[string]fakeAssetSpec) {
-		t.Helper()
-		seedDirectInstall(t, home, "shll", assets["shll"].version, assets["shll"].files, shllSelf.releaseSpec().Symlinks)
-		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux-hk1"}, releases.TmuxSpec().Symlinks)
-		for _, tool := range Roster {
-			if !tool.directManaged() {
-				continue
-			}
-			spec := assets[tool.Repo]
-			seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
-		}
-	}
-
-	t.Run("upgrades 0.1.0 to 0.1.3 with digest and skips agent-skill refresh and allow-major", func(t *testing.T) {
-		assets := defaultDirectAssets()
-		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-new"}}
-		assets["hexomux"] = fakeAssetSpec{
-			version: "0.1.3",
-			files:   map[string]string{"hexomux": "hexomux-0.1.3", "hexomuxd": "hexomuxd-0.1.3"},
-		}
-		startReleaseServer(t, assets, &fakeAssetSpec{
-			version: testTmuxVersion,
-			files:   map[string]string{"tmux": "tmux-hk1"},
-		}, "")
-		installTmuxPathFake(t, "")
-
-		clSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.Contains(r.URL.Path, "/repos/shllai/hexomux/releases") {
-				_, _ = w.Write([]byte(`[{"tag_name":"v0.1.3","name":"hexomux 0.1.3","body":"* grid mux improvements"}]`))
-				return
-			}
-			http.NotFound(w, r)
-		}))
-		defer clSrv.Close()
-		restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
-		defer restoreCL()
-
-		env, dir := installWiredEnvDir(t)
-		home := filepath.Join(dir, "shll-home")
-		setupRosterAtLatest(t, home, assets)
-		seedManagedHexomux(t, home, "0.1.0")
-		seedPlacedSkill(t, dir)
-
-		managedTmux := filepath.Join(releases.BinDir(home), "tmux")
-		managedHexomux := filepath.Join(releases.BinDir(home), "hexomux")
-		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == managedTmux && slices.Equal(req.Args, []string{"-V"}) {
-				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
-			}
-			if req.Name == managedHexomux && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
-			}
-			if isRkDesktopProbe(req) {
-				return rkDesktopStatusResult(true)
-			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
-				return proc.Result{}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}}
-		installFakeRunner(t, f)
-
-		var stdout, stderr bytes.Buffer
-		if err := runUpdateWithOptions(context.Background(), env, &stdout, &stderr, updateOptions{allowMajor: false}, nil); err != nil {
-			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
-		}
-		if ver, ok := releases.HexomuxInstalled(home); !ok || ver != "0.1.3" {
-			t.Fatalf("HexomuxInstalled = (%q, %v), want (0.1.3, true)", ver, ok)
-		}
-		if _, err := os.Stat(filepath.Join(releases.ToolLibexecDir(home, "hexomux"), "0.1.0")); !os.IsNotExist(err) {
-			t.Errorf("old hexomux 0.1.0 dir should be pruned")
-		}
-		out := stdout.String()
-		if !strings.Contains(out, "updated hexomux 0.1.3") {
-			t.Errorf("expected 'updated hexomux 0.1.3' in stdout:\n%s", out)
-		}
-		if !strings.Contains(out, "What changed:") || !strings.Contains(out, "hexomux 0.1.0 -> 0.1.3") {
-			t.Errorf("expected hexomux release digest in stdout:\n%s", out)
-		}
-		for _, c := range f.recordedCalls() {
-			if filepath.Base(c.Name) == shllTargetToken && slices.Equal(c.Args, []string{setupSub, setupAgentLeaf, "--" + yesFlag}) {
-				t.Errorf("hexomux-only swap must skip agent skill refresh, got call %+v", c)
-			}
-		}
-
-		// Second run at 0.1.3 skips swap cleanly.
-		f2 := &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == managedTmux && slices.Equal(req.Args, []string{"-V"}) {
-				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
-			}
-			if req.Name == managedHexomux && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
-			}
-			if isRkDesktopProbe(req) {
-				return rkDesktopStatusResult(true)
-			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
-				return proc.Result{}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}}
-		installFakeRunner(t, f2)
-		stdout.Reset()
-		stderr.Reset()
-		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
-			t.Fatalf("second runUpdate err = %v, stderr: %s", err, stderr.String())
-		}
-		if strings.Contains(stdout.String(), "updated hexomux") || strings.Contains(stdout.String(), "installed hexomux") {
-			t.Errorf("up-to-date hexomux must not swap again:\n%s", stdout.String())
-		}
-	})
-
-	t.Run("live-safe upgrade leaves running hexomuxd process alive while swapping symlinks", func(t *testing.T) {
-		assets := defaultDirectAssets()
-		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-new"}}
-		assets["hexomux"] = fakeAssetSpec{
-			version: "0.1.3",
-			files: map[string]string{
-				"hexomux":  "#!/bin/sh\necho hexomux version v0.1.3\n",
-				"hexomuxd": "#!/bin/sh\necho hexomuxd-0.1.3\n",
-			},
-		}
-		startReleaseServer(t, assets, &fakeAssetSpec{
-			version: testTmuxVersion,
-			files:   map[string]string{"tmux": "tmux-hk1"},
-		}, "")
-		installTmuxPathFake(t, "")
-
-		clSrv := httptest.NewServer(http.NotFoundHandler())
-		defer clSrv.Close()
-		restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
-		defer restoreCL()
-
-		env, dir := installWiredEnvDir(t)
-		home := filepath.Join(dir, "shll-home")
-		setupRosterAtLatest(t, home, assets)
-		seedDirectInstall(t, home, releases.HexomuxBinaryName, "0.1.0", map[string]string{
-			releases.HexomuxBinaryName: "#!/bin/sh\necho hexomux version v0.1.0\n",
-			releases.HexomuxDaemonName: "#!/bin/sh\nexec sleep 30\n",
-		}, releases.HexomuxSpec().Symlinks)
-
-		// Launch a real live child process via <home>/bin/hexomuxd (pointing to 0.1.0).
-		binDaemon := filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)
-		daemonCmd := exec.Command(binDaemon)
-		if err := daemonCmd.Start(); err != nil {
-			t.Fatalf("start live hexomuxd child: %v", err)
-		}
-		doneCh := make(chan error, 1)
-		go func() {
-			doneCh <- daemonCmd.Wait()
-		}()
-		t.Cleanup(func() {
-			if daemonCmd.Process != nil {
-				_ = daemonCmd.Process.Kill()
-			}
-			<-doneCh
-		})
-
-		if err := syscall.Kill(daemonCmd.Process.Pid, 0); err != nil {
-			t.Fatalf("expected live hexomuxd pid %d to be running before update: %v", daemonCmd.Process.Pid, err)
-		}
-
-		managedTmux := filepath.Join(releases.BinDir(home), "tmux")
-		managedHexomux := filepath.Join(releases.BinDir(home), "hexomux")
-		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == managedTmux && slices.Equal(req.Args, []string{"-V"}) {
-				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
-			}
-			if req.Name == managedHexomux && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
-			}
-			if isRkDesktopProbe(req) {
-				return rkDesktopStatusResult(true)
-			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
-				return proc.Result{}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}}
-		installFakeRunner(t, f)
-
-		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
-			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
-		}
-
-		// Live 0.1.0 hexomuxd child process must still be alive with zero signals sent.
-		select {
-		case waitErr := <-doneCh:
-			t.Fatalf("running hexomuxd exited unexpectedly during shll update: %v", waitErr)
-		default:
-		}
-		if err := syscall.Kill(daemonCmd.Process.Pid, 0); err != nil {
-			t.Fatalf("running hexomuxd pid %d died during shll update: %v", daemonCmd.Process.Pid, err)
-		}
-
-		// Current symlink and bin/{hexomux,hexomuxd} symlinks must now resolve to 0.1.3.
-		if ver, ok := releases.HexomuxInstalled(home); !ok || ver != "0.1.3" {
-			t.Fatalf("HexomuxInstalled = (%q, %v), want (0.1.3, true)", ver, ok)
-		}
-		curTarget, err := os.Readlink(releases.ToolCurrentLink(home, "hexomux"))
-		if err != nil || curTarget != "0.1.3" {
-			t.Errorf("libexec/hexomux/current = (%q, %v), want 0.1.3", curTarget, err)
-		}
-		newDaemonBytes, err := os.ReadFile(binDaemon)
-		if err != nil || !strings.Contains(string(newDaemonBytes), "hexomuxd-0.1.3") {
-			t.Errorf("bin/hexomuxd content = (%q, %v), want 0.1.3 binary", string(newDaemonBytes), err)
-		}
-		newCliBytes, err := os.ReadFile(managedHexomux)
-		if err != nil || !strings.Contains(string(newCliBytes), "v0.1.3") {
-			t.Errorf("bin/hexomux content = (%q, %v), want 0.1.3 binary", string(newCliBytes), err)
-		}
-	})
-}
-
-func TestUpdate_HexokitGridCanaryAndIsolation(t *testing.T) {
-	t.Run("bare update skips hexokit-grid with zero API calls when absent", func(t *testing.T) {
-		assets := defaultDirectAssets()
-		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll"}}
-
-		var gridAPIHits atomic.Int32
-		tarCache := map[string][]byte{}
-		digestCache := map[string]string{}
-		repoTag := map[string]string{}
-		repoTar := map[string]string{}
-		register := func(repo, ver, tarName string, files map[string]string) {
-			data, sum := makeToolTarGz(t, files)
-			tarCache[tarName] = data
-			digestCache[tarName] = sum
-			repoTag[repo] = "v" + strings.TrimPrefix(ver, "v")
-			repoTar[repo] = tarName
-		}
-		for _, tool := range Roster {
-			if tool.directManaged() {
-				spec := assets[tool.Repo]
-				tarName := strings.NewReplacer("{os}", "linux", "{arch}", "amd64").Replace(tool.Tarball)
-				register(tool.Repo, spec.version, tarName, spec.files)
-			}
-		}
-		register(shllSelf.Repo, "0.9.0", "shll-linux-amd64.tar.gz", assets["shll"].files)
-		register(releases.HexomuxRepo, testHexomuxVersion, "hexomux-"+testHexomuxVersion+"-linux-amd64.tar.gz", assets["hexomux"].files)
-		register(releases.TmuxRepo, testTmuxVersion, "tmux-"+testTmuxVersion+"-linux-amd64.tar.gz", map[string]string{"tmux": "tmux-bin"})
-
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if strings.HasPrefix(r.URL.Path, "/repos/shllai/hexokit/releases") {
-				gridAPIHits.Add(1)
-				http.NotFound(w, r)
-				return
-			}
-			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-			if len(parts) == 4 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "latest" {
-				if tag, ok := repoTag[parts[1]]; ok {
-					w.Header().Set("Location", srv.URL+"/shllai/"+parts[1]+"/releases/tag/"+tag)
-					w.WriteHeader(http.StatusFound)
-					return
-				}
-			}
-			if len(parts) == 6 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "download" {
-				if parts[5] == "checksums.txt" {
-					if tarName, ok := repoTar[parts[1]]; ok {
-						fmt.Fprintf(w, "%s  %s\n", digestCache[tarName], tarName)
-						return
-					}
-				}
-				if data, ok := tarCache[parts[5]]; ok {
-					_, _ = w.Write(data)
-					return
-				}
-			}
-			http.NotFound(w, r)
-		}))
-		defer srv.Close()
-
-		restoreRel := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
-		defer restoreRel()
-		restorePlat := releases.SetPlatformForTest("linux", "amd64")
-		defer restorePlat()
-		installTmuxPathFake(t, "")
-		prevPath := proc.Path
-		t.Cleanup(func() { proc.Path = prevPath })
-		proc.Path = func(string) string { return "" }
-
-		env, dir := installWiredEnvDir(t)
-		home := filepath.Join(dir, "shll-home")
-		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll"}, shllSelf.releaseSpec().Symlinks)
-		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
-		seedManagedHexomux(t, home, testHexomuxVersion)
-		for _, tool := range Roster {
-			if tool.directManaged() {
-				spec := assets[tool.Repo]
-				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
-			}
-		}
-
-		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if filepath.Base(req.Name) == "tmux" && slices.Equal(req.Args, []string{"-V"}) {
-				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
-			}
-			if filepath.Base(req.Name) == releases.HexomuxBinaryName && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
-			}
-			if isRkDesktopProbe(req) {
-				return rkDesktopStatusResult(true)
-			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
-				return proc.Result{}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}}
-		installFakeRunner(t, f)
-
-		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
-			t.Fatalf("runUpdate err = %v, stderr: %s", err, stderr.String())
-		}
-		if _, ok := releases.HexokitGridInstalled(home); ok {
-			t.Errorf("bare update must NOT install hexokit-grid when absent")
-		}
-		if gridAPIHits.Load() != 0 {
-			t.Errorf("expected zero hexokit prerelease API hits, got %d", gridAPIHits.Load())
-		}
-	})
-
-	t.Run("targeted update xk-grid upgrades v4.1.0-grid.2 to v4.1.0-grid.10 isolated from stable hexokit", func(t *testing.T) {
-		gridTar, gridSum := makeToolTarGz(t, map[string]string{
-			"hexokit-grid": "#!/bin/sh\necho hexokit-grid version v4.1.0-grid.10\n",
-		})
-		hmTar, hmSum := makeToolTarGz(t, map[string]string{
-			"hexomux":  "hm-" + testHexomuxVersion,
-			"hexomuxd": "hmd-" + testHexomuxVersion,
-		})
-
-		var stableChangelogCalled atomic.Bool
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			switch r.URL.Path {
-			case "/repos/shllai/hexokit/releases":
-				// If changelog calls this without ?per_page=100 or after update, note it;
-				// releases.LatestPrereleaseTag sends User-Agent: shll and per_page=100.
-				if r.Header.Get("User-Agent") != "shll" {
-					stableChangelogCalled.Store(true)
-				}
-				_, _ = w.Write([]byte(`[
-					{"tag_name":"v4.0.26","draft":false,"prerelease":false,"name":"stable 4.0.26","body":"stable notes"},
-					{"tag_name":"v4.1.0-grid.2","draft":false,"prerelease":true},
-					{"tag_name":"v4.1.0-grid.10","draft":false,"prerelease":true}
-				]`))
-			case "/shllai/hexokit/releases/download/v4.1.0-grid.10/checksums.txt":
-				fmt.Fprintf(w, "%s  hexokit-grid-4.1.0-grid.10-linux-amd64.tar.gz\n", gridSum)
-			case "/shllai/hexokit/releases/download/v4.1.0-grid.10/hexokit-grid-4.1.0-grid.10-linux-amd64.tar.gz":
-				_, _ = w.Write(gridTar)
-			case "/shllai/hexomux/releases/latest":
-				w.Header().Set("Location", srv.URL+"/shllai/hexomux/releases/tag/v"+testHexomuxVersion)
-				w.WriteHeader(http.StatusFound)
-			case "/shllai/hexomux/releases/download/v" + testHexomuxVersion + "/checksums.txt":
-				fmt.Fprintf(w, "%s  hexomux-%s-linux-amd64.tar.gz\n", hmSum, testHexomuxVersion)
-			case "/shllai/hexomux/releases/download/v" + testHexomuxVersion + "/hexomux-" + testHexomuxVersion + "-linux-amd64.tar.gz":
-				_, _ = w.Write(hmTar)
-			default:
-				http.NotFound(w, r)
-			}
-		}))
-		defer srv.Close()
-
-		restoreRel := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
-		defer restoreRel()
-		restorePlat := releases.SetPlatformForTest("linux", "amd64")
-		defer restorePlat()
-		restoreCL := changelog.SetTransportForTest(srv.URL, srv.Client())
-		defer restoreCL()
-
-		env, dir := installWiredEnvDir(t)
-		home := filepath.Join(dir, "shll-home")
-
-		// Pre-seed stable hexokit 3.10.0 (major behind 4.0.26!) and canary 4.1.0-grid.2,
-		// WITHOUT hexomux (so targeted update must also provision managed hexomux).
-		hkTool, _ := rosterTool("hexokit")
-		seedDirectInstall(t, home, "hexokit", "3.10.0", map[string]string{"hexokit": "stable-3.10.0"}, hkTool.releaseSpec().Symlinks)
-		seedDirectInstall(t, home, releases.HexokitGridBinaryName, "4.1.0-grid.2", map[string]string{
-			releases.HexokitGridBinaryName: "grid-old",
-		}, releases.HexokitGridSpec().Symlinks)
-
-		// Place an agent skill to verify canary swap does NOT refresh agent skills.
-		skillPath := filepath.Join(dir, ".agents", "skills", "shll-toolkit", "SKILL.md")
-		if err := os.MkdirAll(filepath.Dir(skillPath), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(skillPath, []byte("placed"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-
-		gridBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
-		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.2\n")}
-			}
-			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--help"}) {
-				return proc.Result{Stdout: []byte("Flags:\n  --post-swap  run post-swap actions\n")}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}}
-		installFakeRunner(t, f)
-
-		// Dry-run first: verifies preview and no writes.
-		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, true, []string{"xk-grid"}); err != nil {
-			t.Fatalf("dry-run err = %v, stderr: %s", err, stderr.String())
-		}
-		if !strings.Contains(stdout.String(), "4.1.0-grid.2 -> 4.1.0-grid.10") ||
-			!strings.Contains(stdout.String(), "post-swap: hexokit-grid update --post-swap") {
-			t.Errorf("dry-run preview unexpected:\n%s", stdout.String())
-		}
-		if ver, ok := releases.HexokitGridInstalled(home); !ok || ver != "4.1.0-grid.2" {
-			t.Fatalf("dry-run modified install: (%q, %v)", ver, ok)
-		}
-
-		// Real update via xk-grid (no --allow-major needed even though 4.1.0-grid.10 > 3.10.0 / 4.0.26).
-		stdout.Reset()
-		stderr.Reset()
-		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"xk-grid"}); err != nil {
-			t.Fatalf("runUpdate(xk-grid) err = %v, stderr: %s", err, stderr.String())
-		}
-
-		if ver, ok := releases.HexomuxInstalled(home); !ok || ver != testHexomuxVersion {
-			t.Errorf("HexomuxInstalled = (%q, %v), want (%s, true)", ver, ok, testHexomuxVersion)
-		}
-		if ver, ok := releases.HexokitGridInstalled(home); !ok || ver != "4.1.0-grid.10" {
-			t.Fatalf("HexokitGridInstalled = (%q, %v), want (4.1.0-grid.10, true)", ver, ok)
-		}
-		if !invocationsContain(f.recordedCalls(), gridBin, "update", "--post-swap") {
-			t.Errorf("expected `%s update --post-swap`, calls: %+v", gridBin, f.recordedCalls())
-		}
-
-		// Isolation checks: stable hexokit, tmux cycling, agent skills, stable changelog untouched.
-		if sVer, ok := releases.InstalledVersion(home, "hexokit", "hexokit"); !ok || sVer != "3.10.0" {
-			t.Errorf("stable hexokit altered: (%q, %v)", sVer, ok)
-		}
-		for _, name := range []string{"hexokit", "xk", "rk", "run-kit"} {
-			got, err := os.ReadFile(filepath.Join(releases.BinDir(home), name))
-			if err != nil || string(got) != "stable-3.10.0" {
-				t.Errorf("stable bin/%s altered: (%q, %v)", name, string(got), err)
-			}
-		}
-		for _, c := range f.recordedCalls() {
-			if filepath.Base(c.Name) == hexokitToolName || filepath.Base(c.Name) == "tmux" || filepath.Base(c.Name) == "brew" {
-				t.Errorf("canary update must not invoke stable hexokit/tmux/brew: %+v", c)
-			}
-		}
-		if stableChangelogCalled.Load() {
-			t.Errorf("canary digest must not call changelog.FetchAll on shared hexokit repo")
-		}
-		if strings.Contains(stdout.String(), "stable notes") || strings.Contains(stdout.String(), "4.0.26") {
-			t.Errorf("stable release notes leaked into canary digest:\n%s", stdout.String())
-		}
-		if !strings.Contains(stdout.String(), "hexokit-grid 4.1.0-grid.2 -> 4.1.0-grid.10") {
-			t.Errorf("digest missing canary compare transition:\n%s", stdout.String())
-		}
-	})
-
-	t.Run("bare update upgrades installed hexokit-grid alongside roster", func(t *testing.T) {
-		assets := defaultDirectAssets()
-		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll"}}
-		gridTar, gridSum := makeToolTarGz(t, map[string]string{
-			"hexokit-grid": "#!/bin/sh\necho hexokit-grid version v4.1.0-grid.10\n",
-		})
-
-		// Build a combined release server using startReleaseServer's assets + prerelease API.
-		tarCache := map[string][]byte{}
-		digestCache := map[string]string{}
-		repoTag := map[string]string{}
-		repoTar := map[string]string{}
-		register := func(repo, ver, tarName string, files map[string]string) {
-			data, sum := makeToolTarGz(t, files)
-			tarCache[tarName] = data
-			digestCache[tarName] = sum
-			repoTag[repo] = "v" + strings.TrimPrefix(ver, "v")
-			repoTar[repo] = tarName
-		}
-		for _, tool := range Roster {
-			if tool.directManaged() {
-				spec := assets[tool.Repo]
-				tarName := strings.NewReplacer("{os}", "linux", "{arch}", "amd64").Replace(tool.Tarball)
-				register(tool.Repo, spec.version, tarName, spec.files)
-			}
-		}
-		register(shllSelf.Repo, "0.9.0", "shll-linux-amd64.tar.gz", assets["shll"].files)
-		register(releases.HexomuxRepo, testHexomuxVersion, "hexomux-"+testHexomuxVersion+"-linux-amd64.tar.gz", assets["hexomux"].files)
-		register(releases.TmuxRepo, testTmuxVersion, "tmux-"+testTmuxVersion+"-linux-amd64.tar.gz", map[string]string{"tmux": "tmux-bin"})
-
-		var srv *httptest.Server
-		srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/repos/shllai/hexokit/releases" {
-				_, _ = w.Write([]byte(`[{"tag_name":"v4.0.26","prerelease":false},{"tag_name":"v4.1.0-grid.10","prerelease":true}]`))
-				return
-			}
-			if r.URL.Path == "/shllai/hexokit/releases/download/v4.1.0-grid.10/checksums.txt" {
-				fmt.Fprintf(w, "%s  hexokit-grid-4.1.0-grid.10-linux-amd64.tar.gz\n", gridSum)
-				return
-			}
-			if r.URL.Path == "/shllai/hexokit/releases/download/v4.1.0-grid.10/hexokit-grid-4.1.0-grid.10-linux-amd64.tar.gz" {
-				_, _ = w.Write(gridTar)
-				return
-			}
-			parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-			if len(parts) == 4 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "latest" {
-				if tag, ok := repoTag[parts[1]]; ok {
-					w.Header().Set("Location", srv.URL+"/shllai/"+parts[1]+"/releases/tag/"+tag)
-					w.WriteHeader(http.StatusFound)
-					return
-				}
-			}
-			if len(parts) == 6 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "download" {
-				if parts[5] == "checksums.txt" {
-					if tarName, ok := repoTar[parts[1]]; ok {
-						fmt.Fprintf(w, "%s  %s\n", digestCache[tarName], tarName)
-						return
-					}
-				}
-				if data, ok := tarCache[parts[5]]; ok {
-					_, _ = w.Write(data)
-					return
-				}
-			}
-			http.NotFound(w, r)
-		}))
-		defer srv.Close()
-
-		restoreRel := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
-		defer restoreRel()
-		restorePlat := releases.SetPlatformForTest("linux", "amd64")
-		defer restorePlat()
-		restoreCL := changelog.SetTransportForTest(srv.URL, srv.Client())
-		defer restoreCL()
-
-		env, dir := installWiredEnvDir(t)
-		home := filepath.Join(dir, "shll-home")
-		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll"}, shllSelf.releaseSpec().Symlinks)
-		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
-		seedManagedHexomux(t, home, testHexomuxVersion)
-		for _, tool := range Roster {
-			if tool.directManaged() {
-				spec := assets[tool.Repo]
-				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
-			}
-		}
-		seedDirectInstall(t, home, releases.HexokitGridBinaryName, "4.1.0-grid.2", map[string]string{
-			releases.HexokitGridBinaryName: "grid-old",
-		}, releases.HexokitGridSpec().Symlinks)
-
-		gridBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
-		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if filepath.Base(req.Name) == "tmux" && slices.Equal(req.Args, []string{"-V"}) {
-				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
-			}
-			if filepath.Base(req.Name) == releases.HexomuxBinaryName && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v" + testHexomuxVersion + "\n")}
-			}
-			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.2\n")}
-			}
-			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--help"}) {
-				return proc.Result{Stdout: []byte("Flags:\n  --post-swap  run post-swap actions\n")}
-			}
-			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--post-swap"}) {
-				return proc.Result{}
-			}
-			if isRkDesktopProbe(req) {
-				return rkDesktopStatusResult(true)
-			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
-				return proc.Result{}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}}
-		installFakeRunner(t, f)
-
-		var stdout, stderr bytes.Buffer
-		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
-			t.Fatalf("bare runUpdate err = %v, stderr: %s", err, stderr.String())
-		}
-		if ver, ok := releases.HexokitGridInstalled(home); !ok || ver != "4.1.0-grid.10" {
-			t.Fatalf("HexokitGridInstalled = (%q, %v), want (4.1.0-grid.10, true)", ver, ok)
-		}
-		if !invocationsContain(f.recordedCalls(), gridBin, "update", "--post-swap") {
-			t.Errorf("expected `%s update --post-swap` on bare update, calls: %+v", gridBin, f.recordedCalls())
-		}
-	})
 }

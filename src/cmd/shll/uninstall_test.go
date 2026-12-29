@@ -529,9 +529,10 @@ func TestUninstall_DirectBrewFreeRemovesAllAndPrunesDirs(t *testing.T) {
 	hkTool, _ := rosterTool("hexokit")
 	wtTool, _ := rosterTool("wt")
 	seedDirectInstall(t, home, "hexokit", "3.10.0", map[string]string{"hexokit": "hk"}, hkTool.releaseSpec().Symlinks)
+	seedManagedGrid(t, home, "0.1.0")
 	seedDirectInstall(t, home, "wt", "0.5.0", map[string]string{"wt": "wt"}, wtTool.releaseSpec().Symlinks)
 	seedDirectInstall(t, home, "tmux", "3.8a", map[string]string{"tmux": "tm"}, releases.TmuxSpec().Symlinks)
-	seedManagedHexomux(t, home, "0.1.3")
+	seedManagedGmux(t, home, "0.1.4")
 	seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "sh"}, shllSelf.releaseSpec().Symlinks)
 
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
@@ -548,13 +549,13 @@ func TestUninstall_DirectBrewFreeRemovesAllAndPrunesDirs(t *testing.T) {
 	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("expected empty managed home %s to be pruned, stat err = %v", home, err)
 	}
-	for _, rel := range []string{"bin/hexomux", "bin/hexomuxd", "libexec/hexomux"} {
+	for _, rel := range []string{"bin/grid", "libexec/grid", "bin/gmux", "bin/gmuxd", "libexec/gmux"} {
 		if _, err := os.Lstat(filepath.Join(home, rel)); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("%s should be removed, lstat err = %v", rel, err)
 		}
 	}
 	out := stdout.String()
-	for _, want := range []string{"Done — 5 of 5 tools succeeded", shllFarewellMsg, hexokitDaemonStopHint, shellUnwireHint} {
+	for _, want := range []string{"Done — 6 of 6 tools succeeded", shllFarewellMsg, hexokitDaemonStopHint, gridDaemonStopHint, shellUnwireHint} {
 		if !strings.Contains(out, want) {
 			t.Errorf("stdout missing %q:\n%s", want, out)
 		}
@@ -692,147 +693,50 @@ func TestPrintRemovalPlan_AgentUnwireHint(t *testing.T) {
 	}
 }
 
-func TestUninstall_DirectRemovesManagedHexomuxAndDualSymlinks(t *testing.T) {
-	home := filepath.Join(t.TempDir(), "shll-home")
-	t.Setenv(releases.EnvShllHome, home)
-	seedManagedHexomux(t, home, "0.1.3")
-
-	f := &fakeRunner{respond: func(proc.Request) proc.Result {
-		return proc.Result{Err: proc.ErrNotFound}
-	}}
-	installFakeRunner(t, f)
-	t0 := time.Unix(1000, 0)
-	installFakeClock(t, t0, t0.Add(time.Second))
-
-	var stdout, stderr bytes.Buffer
-	if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
-		t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
-	}
-	if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("expected empty managed home %s to be pruned, stat err = %v", home, err)
-	}
-	if !strings.Contains(stdout.String(), "Done — 1 of 1 tools succeeded") {
-		t.Errorf("unexpected stdout:\n%s", stdout.String())
-	}
-}
-
-func TestUninstall_HexokitGridCanaryAndWholeSuite(t *testing.T) {
-	seedFullCoexistence := func(t *testing.T) string {
-		t.Helper()
+func TestUninstall_DirectRemovesManagedGmuxAndGridWithoutLegacyRemoval(t *testing.T) {
+	t.Run("removes managed gmux and dual symlinks", func(t *testing.T) {
 		home := filepath.Join(t.TempDir(), "shll-home")
 		t.Setenv(releases.EnvShllHome, home)
+		seedManagedGmux(t, home, "0.1.4")
 
-		hkTool, _ := rosterTool("hexokit")
-		seedDirectInstall(t, home, "hexokit", "4.0.26", map[string]string{"hexokit": "stable-hk"}, hkTool.releaseSpec().Symlinks)
-		seedManagedHexomux(t, home, "0.1.3")
-		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-bin"}, shllSelf.releaseSpec().Symlinks)
-		seedDirectInstall(t, home, releases.HexokitGridBinaryName, "4.1.0-grid.10", map[string]string{
-			releases.HexokitGridBinaryName: "grid-bin",
-		}, releases.HexokitGridSpec().Symlinks)
-		return home
-	}
-
-	t.Run("targeted uninstall xk-grid removes only canary and preserves stable hexokit, hexomux, and shll", func(t *testing.T) {
-		home := seedFullCoexistence(t)
-		f := &fakeRunner{}
+		f := &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
 		installFakeRunner(t, f)
 		t0 := time.Unix(1000, 0)
 		installFakeClock(t, t0, t0.Add(time.Second))
 
 		var stdout, stderr bytes.Buffer
-		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"xk-grid"}); err != nil {
-			t.Fatalf("runUninstall(xk-grid) = %v, stderr: %s", err, stderr.String())
+		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
+			t.Fatalf("runUninstall() = %v, stderr: %s", err, &stderr)
 		}
-
-		// Canary removed.
-		for _, rel := range []string{"bin/hexokit-grid", "bin/xk-grid", "libexec/hexokit-grid"} {
-			if _, err := os.Lstat(filepath.Join(home, rel)); !errors.Is(err, os.ErrNotExist) {
-				t.Errorf("canary path %s still exists: err=%v", rel, err)
-			}
+		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("expected empty managed home %s to be pruned, stat err = %v", home, err)
 		}
-
-		// Stable hexokit, hexomux, and shll untouched.
-		for _, rel := range []string{"bin/hexokit", "bin/xk", "bin/rk", "bin/run-kit", "libexec/hexokit", "bin/hexomux", "bin/hexomuxd", "bin/shll"} {
-			if _, err := os.Lstat(filepath.Join(home, rel)); err != nil {
-				t.Errorf("non-canary path %s missing: %v", rel, err)
-			}
-		}
-
-		// Canary guidance present; farewell/shell/agent unwire hints omitted; zero brew calls.
-		out := stdout.String()
-		if !strings.Contains(out, hexokitGridDaemonStopHint) || !strings.Contains(out, "xk-grid desktop uninstall") {
-			t.Errorf("expected canary removal hints in stdout:\n%s", out)
-		}
-		for _, unwanted := range []string{shllFarewellMsg, shellUnwireHint, agentUnwireHint} {
-			if strings.Contains(out, unwanted) {
-				t.Errorf("targeted canary uninstall must omit %q:\n%s", unwanted, out)
-			}
-		}
-		if len(f.recordedCalls()) != 0 {
-			t.Errorf("targeted canary uninstall must make zero subprocess calls, got %+v", f.recordedCalls())
+		if !strings.Contains(stdout.String(), "Done — 1 of 1 tools succeeded") {
+			t.Errorf("unexpected stdout:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("dry-run previews canary removal without deleting", func(t *testing.T) {
-		home := seedFullCoexistence(t)
-		installFakeRunner(t, &fakeRunner{})
+	t.Run("preserves legacy hexomux and hexokit-grid and foreign colliding files", func(t *testing.T) {
+		home := filepath.Join(t.TempDir(), "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		hkTool, _ := rosterTool("hexokit")
+		seedDirectInstall(t, home, "hexokit", "4.0.26", map[string]string{"hexokit": "stable-hk"}, hkTool.releaseSpec().Symlinks)
+		seedManagedGrid(t, home, "0.1.0")
+		seedManagedGmux(t, home, "0.1.4")
+		seedDirectInstall(t, home, "shll", "0.9.0", map[string]string{"shll": "shll-bin"}, shllSelf.releaseSpec().Symlinks)
 
-		var stdout, stderr bytes.Buffer
-		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, true, false, []string{"hexokit-grid"}); err != nil {
-			t.Fatalf("runUninstall --dry-run = %v, stderr: %s", err, stderr.String())
-		}
-		if !strings.Contains(stdout.String(), "remove "+releases.ToolLibexecDir(home, releases.HexokitGridBinaryName)) {
-			t.Errorf("dry-run missing canary preview:\n%s", stdout.String())
-		}
-		if _, ok := releases.HexokitGridInstalled(home); !ok {
-			t.Errorf("dry-run deleted hexokit-grid")
-		}
-	})
+		// Seed legacy hexomux and hexokit-grid that must NOT be automatically removed.
+		seedDirectInstall(t, home, "hexomux", "0.1.3", map[string]string{"hexomux": "hm", "hexomuxd": "hmd"}, []releases.SymlinkSpec{
+			{LinkName: "hexomux", TargetBin: "hexomux"},
+			{LinkName: "hexomuxd", TargetBin: "hexomuxd"},
+		})
+		seedDirectInstall(t, home, "hexokit-grid", "4.1.0-grid.10", map[string]string{"hexokit-grid": "legacy-grid"}, []releases.SymlinkSpec{
+			{LinkName: "hexokit-grid", TargetBin: "hexokit-grid"},
+			{LinkName: "xk-grid", TargetBin: "hexokit-grid"},
+		})
 
-	t.Run("non-TTY without --yes refuses before removing", func(t *testing.T) {
-		home := seedFullCoexistence(t)
-		installStdinTTY(t, false)
-		installFakeRunner(t, &fakeRunner{})
-
-		var stdout, stderr bytes.Buffer
-		err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, false, []string{"hexokit-grid"})
-		if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), uninstallNoTTYHint) {
-			t.Fatalf("err=%v stderr=%q, want errSilent + noTTYHint", err, stderr.String())
-		}
-		if _, ok := releases.HexokitGridInstalled(home); !ok {
-			t.Errorf("non-TTY refusal still deleted hexokit-grid")
-		}
-	})
-
-	t.Run("absent canary prints Nothing to uninstall", func(t *testing.T) {
-		t.Setenv(releases.EnvShllHome, t.TempDir())
-		installFakeRunner(t, &fakeRunner{})
-
-		var stdout, stderr bytes.Buffer
-		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit-grid"}); err != nil {
-			t.Fatalf("err = %v", err)
-		}
-		if !strings.Contains(stdout.String(), uninstallNothingMsg) {
-			t.Errorf("stdout = %q, want %q", stdout.String(), uninstallNothingMsg)
-		}
-	})
-
-	t.Run("mixed canary and non-canary args rejected before brew", func(t *testing.T) {
-		f := &fakeRunner{}
-		installFakeRunner(t, f)
-
-		var stdout, stderr bytes.Buffer
-		err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, []string{"hexokit-grid", "hop"})
-		if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), uninstallToolNamesRejected) || stdout.Len() != 0 {
-			t.Fatalf("err=%v stdout=%q stderr=%q", err, stdout.String(), stderr.String())
-		}
-		if len(f.recordedCalls()) != 0 {
-			t.Errorf("expected zero subprocess calls, got %+v", f.recordedCalls())
-		}
-	})
-
-	t.Run("bare uninstall also removes hexokit-grid alongside whole suite", func(t *testing.T) {
-		home := seedFullCoexistence(t)
 		f := &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
 		}}
@@ -844,11 +748,34 @@ func TestUninstall_HexokitGridCanaryAndWholeSuite(t *testing.T) {
 		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, nil); err != nil {
 			t.Fatalf("bare runUninstall = %v, stderr: %s", err, stderr.String())
 		}
-		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("expected empty managed home %s to be pruned after full uninstall, stat err = %v", home, err)
+		for _, removed := range []string{"bin/hexokit", "bin/grid", "libexec/grid", "bin/gmux", "bin/gmuxd", "libexec/gmux", "bin/shll"} {
+			if _, err := os.Lstat(filepath.Join(home, removed)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s should be removed: err=%v", removed, err)
+			}
 		}
-		if !strings.Contains(stdout.String(), "Done — 4 of 4 tools succeeded") {
-			t.Errorf("unexpected stdout:\n%s", stdout.String())
+		for _, preserved := range []string{"bin/hexomux", "bin/hexomuxd", "libexec/hexomux", "bin/hexokit-grid", "bin/xk-grid", "libexec/hexokit-grid"} {
+			if _, err := os.Lstat(filepath.Join(home, preserved)); err != nil {
+				t.Errorf("legacy %s must NOT be automatically removed: err=%v", preserved, err)
+			}
+		}
+		if !strings.Contains(stdout.String(), gridDaemonStopHint) {
+			t.Errorf("expected grid daemon stop hint:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("rejects all positional args including grid, gmux, and legacy canary names", func(t *testing.T) {
+		for _, args := range [][]string{{"grid"}, {"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"hop"}} {
+			f := &fakeRunner{}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, false, true, args)
+			if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), uninstallToolNamesRejected) || stdout.Len() != 0 {
+				t.Fatalf("args=%v: err=%v stdout=%q stderr=%q", args, err, stdout.String(), stderr.String())
+			}
+			if len(f.recordedCalls()) != 0 {
+				t.Errorf("args=%v: expected zero subprocess calls, got %+v", args, f.recordedCalls())
+			}
 		}
 	})
 }

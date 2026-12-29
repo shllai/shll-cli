@@ -17,33 +17,27 @@ import (
 )
 
 const (
-	installToolNamesRejected  = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
-	canaryAlreadyInstalledMsg = "hexokit-grid already installed."
+	installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
 )
 
 const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
-const hexomuxPreviewRepo = "shllai/" + releases.HexomuxRepo
+const gmuxPreviewRepo = "shllai/" + releases.GmuxRepo
 
 const tmuxPreviewVersionPlaceholder = "<latest>"
 
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "install [hexokit-grid]",
+		Use:   "install",
 		Short: "install every shll tool that isn't already installed",
 		Long: `Install every roster tool that isn't already installed.
 
-shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
-and installs custom ` + "`shllai/tmux`" + ` (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `) and managed ` + "`shllai/hexomux`" + `
-(` + "`libexec/hexomux/<ver>/`" + ` + ` + "`bin/hexomux`" + `, ` + "`bin/hexomuxd`" + `) unconditionally
-(so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid engine are active even when stock system
-` + "`tmux >= 3.8`" + ` or ` + "`hexomux`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
+shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
+and installs custom ` + "`shllai/tmux`" + ` (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `) and managed ` + "`shllai/gmux`" + `
+(` + "`libexec/gmux/<ver>/`" + ` + ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `) unconditionally
+(so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid's ` + "`gmux`" + ` engine are active even when stock system
+` + "`tmux >= 3.8`" + `, ` + "`gmux`" + `, or ` + "`grid`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `
 with zero Homebrew or sudo required.
-
-Opt-in canary install: pass ` + "`hexokit-grid`" + ` (or alias ` + "`xk-grid`" + `) to install the
-isolated HexoKit Grid canary (` + "`hexokit-grid`" + `, ` + "`xk-grid`" + `) alongside stable ` + "`hexokit`" + `,
-provisioning managed ` + "`hexomux`" + ` if missing. Bare ` + "`shll install`" + ` never installs
-` + "`hexokit-grid`" + `. Non-canary tool names are rejected.
 
 rk-desktop delegates to ` + "`rk desktop install`" + ` and is skipped cleanly with a note on
 unsupported platforms or headless Linux hosts (no DISPLAY / WAYLAND_DISPLAY).
@@ -103,12 +97,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	_ = noTrust // accepted compatibility no-op
 
 	if len(args) > 0 {
-		canaryTargets, ok := resolveCanaryTargets(args)
-		if !ok {
-			fmt.Fprintln(stderr, installToolNamesRejected)
-			return errSilent
-		}
-		return runCanaryInstall(ctx, env, stdout, stderr, dryRun, noShellSetup, noAgentSetup, canaryTargets)
+		fmt.Fprintln(stderr, installToolNamesRejected)
+		return errSilent
 	}
 
 	home, err := releases.ManagedHomeWithEnv(env)
@@ -121,8 +111,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 
 	tmuxSt := probeTmuxStatus(ctx, home)
 	needsTmux := !tmuxSt.Managed
-	hexomuxSt := probeHexomuxStatus(ctx, home)
-	needsHexomux := !hexomuxSt.Managed
+	gmuxSt := probeGmuxStatus(ctx, home)
+	needsGmux := !gmuxSt.Managed
 
 	var directMissing []Tool
 	var delegatedMissing []Tool
@@ -131,6 +121,12 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 
 	for _, t := range Roster {
 		if t.directManaged() {
+			if t.Name == gridToolName {
+				if !probeGridStatus(ctx, home).Managed {
+					directMissing = append(directMissing, t)
+				}
+				continue
+			}
 			if !isDirectToolInstalled(ctx, home, t) {
 				directMissing = append(directMissing, t)
 				if t.Name == hexokitToolName {
@@ -163,7 +159,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	if needsTmux {
 		directCount++
 	}
-	if needsHexomux {
+	if needsGmux {
 		directCount++
 	}
 	if directCount == 0 && len(delegatedMissing) == 0 {
@@ -175,7 +171,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	}
 
 	if dryRun {
-		rows := installDirectPreviewRows(needsTmux, needsHexomux, directMissing, delegatedMissing)
+		rows := installDirectPreviewRows(needsTmux, needsGmux, directMissing, delegatedMissing)
 		printInstallPreview(stdout, rows)
 		return nil
 	}
@@ -190,8 +186,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	if needsTmux {
 		reqs = append(reqs, releases.InstallRequest{Spec: releases.TmuxSpec()})
 	}
-	if needsHexomux {
-		reqs = append(reqs, releases.InstallRequest{Spec: releases.HexomuxSpec()})
+	if needsGmux {
+		reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
 	}
 	for _, t := range directMissing {
 		reqs = append(reqs, releases.InstallRequest{Spec: t.releaseSpec()})
@@ -248,98 +244,6 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	return nil
 }
 
-// resolveCanaryTargets returns deduplicated CanaryRoster tools iff every
-// positional arg names a canary tool (or its non-legacy alias). Any non-canary
-// arg returns (nil, false) so callers reject it before running probes.
-func resolveCanaryTargets(args []string) ([]Tool, bool) {
-	seen := make(map[string]bool, len(args))
-	var out []Tool
-	for _, a := range args {
-		t, ok := canaryTool(a)
-		if !ok {
-			return nil, false
-		}
-		if !seen[t.Name] {
-			seen[t.Name] = true
-			out = append(out, t)
-		}
-	}
-	return out, len(out) > 0
-}
-
-func runCanaryInstall(ctx context.Context, env func(string) string, stdout, stderr io.Writer, dryRun, noShellSetup, noAgentSetup bool, targets []Tool) error {
-	home, err := releases.ManagedHomeWithEnv(env)
-	if err != nil {
-		fmt.Fprintf(stderr, "shll install: %v\n", err)
-		return errSilent
-	}
-
-	needsHexomux := !probeHexomuxStatus(ctx, home).Managed
-	gridMissing := !probeHexokitGridStatus(ctx, home).Managed
-
-	var canaryMissing []Tool
-	if gridMissing {
-		canaryMissing = append(canaryMissing, targets...)
-	}
-
-	if !needsHexomux && len(canaryMissing) == 0 {
-		fmt.Fprintln(stdout, canaryAlreadyInstalledMsg)
-		if !dryRun {
-			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), noShellSetup, noAgentSetup)
-		}
-		return nil
-	}
-
-	if dryRun {
-		var rows []previewRow
-		if needsHexomux {
-			rows = append(rows, previewRow{
-				label: releases.HexomuxBinaryName,
-				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.HexomuxTarballPattern, tmuxPreviewVersionPlaceholder), hexomuxPreviewRepo),
-			})
-		}
-		for _, t := range canaryMissing {
-			rows = append(rows, previewRow{
-				label: t.Name,
-				cmd:   fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), t.Repo),
-			})
-		}
-		printInstallPreview(stdout, rows)
-		return nil
-	}
-
-	color := colorEnabled(stdout)
-	start := nowFunc()
-	progress := newProgressReporter(stderr, env)
-	defer progress.remove()
-
-	var reqs []releases.InstallRequest
-	if needsHexomux {
-		reqs = append(reqs, releases.InstallRequest{Spec: releases.HexomuxSpec()})
-	}
-	for _, t := range canaryMissing {
-		reqs = append(reqs, releases.InstallRequest{Spec: t.releaseSpec()})
-	}
-
-	total := len(reqs)
-	succeeded, anyFailed := runDirectInstallBatch(ctx, home, reqs, total, progress, stdout, stderr, color)
-
-	if anyFailed {
-		progress.errorState(100)
-	} else {
-		progress.set(100)
-	}
-	fmt.Fprintln(stdout)
-	printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
-
-	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
-
-	if anyFailed {
-		return errSilent
-	}
-	return nil
-}
-
 func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.InstallRequest, total int, progress *progressReporter, stdout, stderr io.Writer, color bool) (succeeded int, anyFailed bool) {
 	if len(reqs) == 0 {
 		return 0, false
@@ -380,7 +284,7 @@ func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.Ins
 	return succeeded, anyFailed
 }
 
-func installDirectPreviewRows(needsTmux, needsHexomux bool, directMissing, delegatedMissing []Tool) []previewRow {
+func installDirectPreviewRows(needsTmux, needsGmux bool, directMissing, delegatedMissing []Tool) []previewRow {
 	var rows []previewRow
 	if needsTmux {
 		rows = append(rows, previewRow{
@@ -388,16 +292,20 @@ func installDirectPreviewRows(needsTmux, needsHexomux bool, directMissing, deleg
 			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.TmuxTarballPattern, tmuxPreviewVersionPlaceholder), tmuxPreviewRepo),
 		})
 	}
-	if needsHexomux {
+	if needsGmux {
 		rows = append(rows, previewRow{
-			label: releases.HexomuxBinaryName,
-			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.HexomuxTarballPattern, tmuxPreviewVersionPlaceholder), hexomuxPreviewRepo),
+			label: releases.GmuxBinaryName,
+			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.GmuxTarballPattern, tmuxPreviewVersionPlaceholder), gmuxPreviewRepo),
 		})
 	}
 	for _, t := range directMissing {
+		cmd := "download " + releases.PlatformTarball(t.Tarball)
+		if strings.Contains(t.Tarball, "{version}") {
+			cmd = fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), t.Repo)
+		}
 		rows = append(rows, previewRow{
 			label: t.Name,
-			cmd:   "download " + releases.PlatformTarball(t.Tarball),
+			cmd:   cmd,
 		})
 	}
 	for _, t := range delegatedMissing {

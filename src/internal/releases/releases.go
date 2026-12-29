@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -22,17 +21,10 @@ import (
 
 const (
 	downloadBaseDefault   = "https://github.com"
-	apiBaseDefault        = "https://api.github.com"
 	githubOwner           = "shllai"
 	releasesLatestPathFmt = "%s/%s/%s/releases/latest"
 	releaseTagPathSegment = "/releases/tag/"
 	userAgent             = "shll"
-	githubAcceptHeader    = "application/vnd.github+json"
-	envGitHubToken        = "GITHUB_TOKEN"
-	envGHToken            = "GH_TOKEN"
-
-	prereleasePerPage  = 100
-	maxPrereleasePages = 5
 
 	defaultConcurrency    = 4
 	headerTimeout         = 30 * time.Second
@@ -61,7 +53,6 @@ var (
 
 var (
 	downloadBaseURL = downloadBaseDefault
-	apiBaseURL      = apiBaseDefault
 	httpClient      = newDefaultHTTPClient()
 	sleepFunc       = defaultSleep
 	goosFunc        = func() string { return runtime.GOOS }
@@ -89,23 +80,20 @@ func defaultSleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-// SetTransportForTest swaps the package's download base URL, API base URL,
-// HTTP client, and sleep func for offline testing, returning a restore closure.
-// Not for production use.
+// SetTransportForTest swaps the package's download base URL, HTTP client, and
+// sleep func for offline testing, returning a restore closure. Not for
+// production use.
 func SetTransportForTest(
 	dlBase string,
 	client *http.Client,
 	sleep func(context.Context, time.Duration) error,
 ) (restore func()) {
 	prevDL := downloadBaseURL
-	prevAPI := apiBaseURL
 	prevClient := httpClient
 	prevSleep := sleepFunc
 
 	if dlBase != "" {
-		trimmed := strings.TrimRight(dlBase, "/")
-		downloadBaseURL = trimmed
-		apiBaseURL = trimmed
+		downloadBaseURL = strings.TrimRight(dlBase, "/")
 	}
 	if client != nil {
 		httpClient = client
@@ -116,7 +104,6 @@ func SetTransportForTest(
 
 	return func() {
 		downloadBaseURL = prevDL
-		apiBaseURL = prevAPI
 		httpClient = prevClient
 		sleepFunc = prevSleep
 	}
@@ -140,14 +127,13 @@ func SetPlatformForTest(goos, goarch string) (restore func()) {
 
 // ToolSpec describes how a tool is packaged and linked under <shll-home>.
 type ToolSpec struct {
-	Name             string
-	Repo             string
-	Tag              string // optional pinned tag; empty uses /releases/latest redirect (or LatestPrereleaseTag when PrereleaseMarker is set)
-	Version          string // optional explicit version when Tag is pinned
-	PrereleaseMarker string // optional prerelease marker (e.g. "-grid."); non-empty resolves via GitHub Releases API
-	TarballPattern   string // e.g. "hexokit-{os}-{arch}.tar.gz" or "tmux-{version}-{os}-{arch}.tar.gz"
-	Binaries         []string
-	Symlinks         []SymlinkSpec
+	Name           string
+	Repo           string
+	Tag            string // optional pinned tag; empty uses /releases/latest redirect
+	Version        string // optional explicit version when Tag is pinned
+	TarballPattern string // e.g. "hexokit-{os}-{arch}.tar.gz" or "grid-{version}-{os}-{arch}.tar.gz"
+	Binaries       []string
+	Symlinks       []SymlinkSpec
 }
 
 // ResolvedRelease carries the resolved release tag, normalized version, asset
@@ -346,87 +332,10 @@ func parseReleaseTagFromPath(urlPath, rawLocation string) (string, error) {
 	return tag, nil
 }
 
-type githubReleaseRecord struct {
-	TagName    string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
-}
-
-func githubAuthToken() string {
-	for _, key := range []string{envGitHubToken, envGHToken} {
-		if tok := strings.TrimSpace(os.Getenv(key)); tok != "" {
-			return tok
-		}
-	}
-	return ""
-}
-
-// LatestPrereleaseTag resolves the highest non-draft GitHub prerelease tag for
-// shllai/<repo> matching marker (via MatchesPrereleaseTag and ordered via
-// ComparePrereleaseTags). It queries GET <apiBaseURL>/repos/shllai/<repo>/releases?per_page=100,
-// advancing up to maxPrereleasePages pages only when full pages yield no
-// matching prerelease. Fails closed with an error wrapping ErrReleaseUnavailable.
-func LatestPrereleaseTag(ctx context.Context, repo, marker string) (string, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	repo = strings.TrimSpace(repo)
-	if repo == "" {
-		return "", fmt.Errorf("%w: empty repo name", ErrReleaseUnavailable)
-	}
-	if marker == "" {
-		return "", fmt.Errorf("%w: %s: empty prerelease marker", ErrReleaseUnavailable, repo)
-	}
-
-	headers := map[string]string{
-		"Accept": githubAcceptHeader,
-	}
-	if tok := githubAuthToken(); tok != "" {
-		headers["Authorization"] = "Bearer " + tok
-	}
-
-	for page := 1; page <= maxPrereleasePages; page++ {
-		endpoint := fmt.Sprintf("%s/repos/%s/%s/releases?per_page=%d", apiBaseURL, githubOwner, repo, prereleasePerPage)
-		if page > 1 {
-			endpoint += fmt.Sprintf("&page=%d", page)
-		}
-		body, status, err := getBytesWithHeadersRetry(ctx, endpoint, resolveRequestTimeout, headers)
-		if err != nil {
-			return "", fmt.Errorf("%w: %s: %v", ErrReleaseUnavailable, repo, err)
-		}
-		if status != http.StatusOK {
-			return "", fmt.Errorf("%w: %s: releases API returned status %d", ErrReleaseUnavailable, repo, status)
-		}
-
-		var records []githubReleaseRecord
-		if err := json.Unmarshal(body, &records); err != nil {
-			return "", fmt.Errorf("%w: %s: decode releases JSON: %v", ErrReleaseUnavailable, repo, err)
-		}
-
-		bestTag := ""
-		for _, rec := range records {
-			if rec.Draft || !rec.Prerelease || !MatchesPrereleaseTag(rec.TagName, marker) {
-				continue
-			}
-			if bestTag == "" || ComparePrereleaseTags(rec.TagName, bestTag, marker) > 0 {
-				bestTag = rec.TagName
-			}
-		}
-		if bestTag != "" {
-			return bestTag, nil
-		}
-		if len(records) < prereleasePerPage {
-			break
-		}
-	}
-
-	return "", fmt.Errorf("%w: %s: no prerelease matching %q", ErrReleaseUnavailable, repo, marker)
-}
-
 // ResolveRelease resolves spec's release tag and direct github.com download
 // URLs. Pinned specs (spec.Tag != "") construct direct URLs without network
-// I/O; unpinned specs resolve via LatestPrereleaseTag when PrereleaseMarker is
-// non-empty, or via LatestTag otherwise, failing loudly on error.
+// I/O; unpinned specs resolve via LatestTag (/releases/latest redirect), failing
+// loudly on error.
 func ResolveRelease(ctx context.Context, spec ToolSpec) (ResolvedRelease, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -438,11 +347,7 @@ func ResolveRelease(ctx context.Context, spec ToolSpec) (ResolvedRelease, error)
 	tag := spec.Tag
 	if tag == "" {
 		var err error
-		if spec.PrereleaseMarker != "" {
-			tag, err = LatestPrereleaseTag(ctx, spec.Repo, spec.PrereleaseMarker)
-		} else {
-			tag, err = LatestTag(ctx, spec.Repo)
-		}
+		tag, err = LatestTag(ctx, spec.Repo)
 		if err != nil {
 			return ResolvedRelease{}, err
 		}
@@ -730,10 +635,6 @@ func downloadOnceAndHash(ctx context.Context, url, destPath string) (digestHex s
 }
 
 func getBytesWithRetry(ctx context.Context, url string, timeout time.Duration) (body []byte, status int, err error) {
-	return getBytesWithHeadersRetry(ctx, url, timeout, nil)
-}
-
-func getBytesWithHeadersRetry(ctx context.Context, url string, timeout time.Duration, headers map[string]string) (body []byte, status int, err error) {
 	var lastErr error
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		if attempt > 0 {
@@ -750,9 +651,6 @@ func getBytesWithHeadersRetry(ctx context.Context, url string, timeout time.Dura
 			return nil, 0, reqErr
 		}
 		req.Header.Set("User-Agent", userAgent)
-		for k, v := range headers {
-			req.Header.Set(k, v)
-		}
 
 		resp, doErr := httpClient.Do(req)
 		if doErr != nil {

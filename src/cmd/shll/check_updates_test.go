@@ -149,7 +149,7 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// One row per tool: shll first, then the roster, then managed tmux, then managed hexomux.
+	// One row per tool: shll first, then the roster (including grid), then managed tmux, then managed gmux.
 	if len(lines) != len(Roster)+3 {
 		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+3, out)
 	}
@@ -171,17 +171,21 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	if !strings.HasPrefix(lines[2], "rk-desktop") || !strings.Contains(lines[2], notInstalledLabel) {
 		t.Errorf("rk-desktop row = %q, want %q", lines[2], notInstalledLabel)
 	}
-	// gig (roster position 4, right after fab-kit): not installed in this fake.
-	if !strings.HasPrefix(lines[4], "gig") || !strings.Contains(lines[4], notInstalledLabel) {
-		t.Errorf("gig row = %q, want %q", lines[4], notInstalledLabel)
+	// grid (roster position 3): absent from manifest & redirect 404 → degrades cleanly.
+	if !strings.HasPrefix(lines[3], "grid") || !strings.Contains(lines[3], checkStatusUnavailable) {
+		t.Errorf("grid row = %q, want %q", lines[3], checkStatusUnavailable)
 	}
-	// wt (roster position 5): up to date, single version shown.
-	if !strings.HasPrefix(lines[5], "wt") || !strings.Contains(lines[5], "0.1.3") || !strings.Contains(lines[5], checkStatusUpToDate) {
-		t.Errorf("wt row = %q, want up to date at 0.1.3", lines[5])
+	// gig (roster position 5, right after fab-kit): not installed in this fake.
+	if !strings.HasPrefix(lines[5], "gig") || !strings.Contains(lines[5], notInstalledLabel) {
+		t.Errorf("gig row = %q, want %q", lines[5], notInstalledLabel)
 	}
-	// idea (roster position 6): not installed, version column carries the label.
-	if !strings.HasPrefix(lines[6], "idea") || !strings.Contains(lines[6], notInstalledLabel) {
-		t.Errorf("idea row = %q, want %q", lines[6], notInstalledLabel)
+	// wt (roster position 6): up to date, single version shown.
+	if !strings.HasPrefix(lines[6], "wt") || !strings.Contains(lines[6], "0.1.3") || !strings.Contains(lines[6], checkStatusUpToDate) {
+		t.Errorf("wt row = %q, want up to date at 0.1.3", lines[6])
+	}
+	// idea (roster position 7): not installed, version column carries the label.
+	if !strings.HasPrefix(lines[7], "idea") || !strings.Contains(lines[7], notInstalledLabel) {
+		t.Errorf("idea row = %q, want %q", lines[7], notInstalledLabel)
 	}
 	// A self-labeling aggregation: no per-tool headers, no ANSI.
 	if strings.Contains(out, "==>") || strings.Contains(out, "▸") || strings.Contains(out, "\033[") {
@@ -311,12 +315,12 @@ func TestCheckUpdates_GithubPerToolFailureDegrades(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// Roster order: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop.
-	if !strings.HasPrefix(lines[5], "wt") || !strings.Contains(lines[5], "0.1.3") || !strings.Contains(lines[5], checkStatusUnavailable) {
-		t.Errorf("wt row = %q, want installed version + %q", lines[5], checkStatusUnavailable)
+	// Roster order: shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop.
+	if !strings.HasPrefix(lines[6], "wt") || !strings.Contains(lines[6], "0.1.3") || !strings.Contains(lines[6], checkStatusUnavailable) {
+		t.Errorf("wt row = %q, want installed version + %q", lines[6], checkStatusUnavailable)
 	}
-	if !strings.HasPrefix(lines[7], "tu") || !strings.Contains(lines[7], "0.6.2 -> 0.6.4") {
-		t.Errorf("tu row = %q, want a resolved transition", lines[7])
+	if !strings.HasPrefix(lines[8], "tu") || !strings.Contains(lines[8], "0.6.2 -> 0.6.4") {
+		t.Errorf("tu row = %q, want a resolved transition", lines[8])
 	}
 
 	// And the JSON run omits the failed row.
@@ -426,9 +430,9 @@ func TestCheckUpdates_NotInManifestRow(t *testing.T) {
 		t.Fatalf("runCheckUpdates err = %v", err)
 	}
 	lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-	// Roster order: shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop.
-	if !strings.HasPrefix(lines[5], "wt") || !strings.Contains(lines[5], "0.1.3") || !strings.Contains(lines[5], checkStatusNotInManifest) {
-		t.Errorf("wt row = %q, want installed version + %q", lines[5], checkStatusNotInManifest)
+	// Roster order: shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop.
+	if !strings.HasPrefix(lines[6], "wt") || !strings.Contains(lines[6], "0.1.3") || !strings.Contains(lines[6], checkStatusNotInManifest) {
+		t.Errorf("wt row = %q, want installed version + %q", lines[6], checkStatusNotInManifest)
 	}
 
 	stdout.Reset()
@@ -749,44 +753,52 @@ func TestCheckUpdates_ManagedTmux_ReleasedAndGithub(t *testing.T) {
 	})
 }
 
-func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
-	const hexomuxManifest = `{
+func TestCheckUpdates_ManagedGmuxAndGrid_ReleasedAndGithub(t *testing.T) {
+	const manifest = `{
 		"schema": 1,
-		"generated_at": "2026-12-28T00:00:00Z",
+		"generated_at": "2026-12-29T00:00:00Z",
 		"tools": {
-			"hexomux": {"latest": "0.1.3", "notify": "minor", "formula": "hexomux"}
+			"grid": {"latest": "0.1.0", "notify": "minor", "formula": "grid"},
+			"gmux": {"latest": "0.1.4", "notify": "minor", "formula": "gmux"}
 		}
 	}`
 
-	findHexomuxItem := func(t *testing.T, raw []byte) checkUpdateItem {
+	findItem := func(t *testing.T, raw []byte, name string) checkUpdateItem {
 		t.Helper()
 		var report checkUpdatesReport
 		if err := json.Unmarshal(raw, &report); err != nil {
 			t.Fatalf("invalid JSON: %v\n%s", err, string(raw))
 		}
 		for _, item := range report.Tools {
-			if item.Name == releases.HexomuxBinaryName {
+			if item.Name == name {
 				return item
 			}
 		}
-		t.Fatalf("hexomux row missing from tools[]:\n%s", string(raw))
+		t.Fatalf("%s row missing from tools[]:\n%s", name, string(raw))
 		return checkUpdateItem{}
 	}
 
-	t.Run("managed absent with system hexomux reports update_available and notable", func(t *testing.T) {
+	t.Run("managed absent with system gmux and grid reports update_available and notable", func(t *testing.T) {
 		t.Setenv(releases.EnvShllHome, t.TempDir())
-		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		checkUpdatesManifestServer(t, http.StatusOK, manifest)
 		prevPath := proc.Path
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(name string) string {
-			if name == releases.HexomuxBinaryName {
-				return "/usr/local/bin/hexomux"
+			switch name {
+			case releases.GmuxBinaryName:
+				return "/usr/local/bin/gmux"
+			case releases.GridBinaryName:
+				return "/usr/local/bin/grid"
+			default:
+				return ""
 			}
-			return ""
 		}
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == "/usr/local/bin/hexomux" && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			if req.Name == "/usr/local/bin/gmux" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("gmux version v0.1.3\n")}
+			}
+			if req.Name == "/usr/local/bin/grid" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
@@ -795,18 +807,22 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
 			t.Fatalf("runCheckUpdates json err = %v, stderr=%q", err, stderr.String())
 		}
-		item := findHexomuxItem(t, stdout.Bytes())
-		if item.Formula != "hexomux" || item.Installed != "0.1.0" || item.Latest != "0.1.3" || item.Notify != versions.NotifyMinor {
-			t.Fatalf("hexomux json = %+v", item)
+		gmuxItem := findItem(t, stdout.Bytes(), releases.GmuxBinaryName)
+		if gmuxItem.Formula != "gmux" || gmuxItem.Installed != "0.1.3" || gmuxItem.Latest != "0.1.4" || gmuxItem.Notify != versions.NotifyMinor {
+			t.Fatalf("gmux json = %+v", gmuxItem)
 		}
-		if !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
-			t.Fatalf("hexomux verdicts = update_available:%v notable:%v, want true/true", item.UpdateAvailable, item.Notable)
+		if !gmuxItem.UpdateAvailable || gmuxItem.Notable == nil || !*gmuxItem.Notable {
+			t.Fatalf("gmux verdicts = update_available:%v notable:%v, want true/true", gmuxItem.UpdateAvailable, gmuxItem.Notable)
+		}
+		gridItem := findItem(t, stdout.Bytes(), releases.GridBinaryName)
+		if gridItem.Formula != "grid" || gridItem.Installed != "0.1.0" || gridItem.Latest != "0.1.0" || !gridItem.UpdateAvailable || gridItem.Notable == nil || !*gridItem.Notable {
+			t.Fatalf("system-only grid json = %+v, want update_available=true notable=true", gridItem)
 		}
 	})
 
-	t.Run("managed absent with no system hexomux reports installed=none and update_available", func(t *testing.T) {
+	t.Run("managed absent with no system binary reports installed=none and update_available", func(t *testing.T) {
 		t.Setenv(releases.EnvShllHome, t.TempDir())
-		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		checkUpdatesManifestServer(t, http.StatusOK, manifest)
 		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
@@ -815,17 +831,22 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
 			t.Fatalf("runCheckUpdates err = %v", err)
 		}
-		item := findHexomuxItem(t, stdout.Bytes())
-		if item.Installed != tmuxNoneInstalled || item.Latest != "0.1.3" || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
-			t.Fatalf("hexomux json = %+v, want installed=none, update_available=true, notable=true", item)
+		gmuxItem := findItem(t, stdout.Bytes(), releases.GmuxBinaryName)
+		if gmuxItem.Installed != tmuxNoneInstalled || gmuxItem.Latest != "0.1.4" || !gmuxItem.UpdateAvailable || gmuxItem.Notable == nil || !*gmuxItem.Notable {
+			t.Fatalf("gmux json = %+v, want installed=none, update_available=true, notable=true", gmuxItem)
+		}
+		gridItem := findItem(t, stdout.Bytes(), releases.GridBinaryName)
+		if gridItem.Installed != tmuxNoneInstalled || gridItem.Latest != "0.1.0" || !gridItem.UpdateAvailable || gridItem.Notable == nil || !*gridItem.Notable {
+			t.Fatalf("grid json = %+v, want installed=none, update_available=true, notable=true", gridItem)
 		}
 	})
 
 	t.Run("managed behind patch bump under notify:minor is update_available=true notable=false", func(t *testing.T) {
 		home := filepath.Join(t.TempDir(), "shll-home")
 		t.Setenv(releases.EnvShllHome, home)
-		seedManagedHexomux(t, home, "0.1.2")
-		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		seedManagedGmux(t, home, "0.1.3")
+		seedManagedGrid(t, home, "0.1.0")
+		checkUpdatesManifestServer(t, http.StatusOK, manifest)
 		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
@@ -834,17 +855,22 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
 			t.Fatalf("runCheckUpdates err = %v", err)
 		}
-		item := findHexomuxItem(t, stdout.Bytes())
-		if item.Installed != "0.1.2" || item.Latest != "0.1.3" || !item.UpdateAvailable || item.Notable == nil || *item.Notable {
-			t.Fatalf("hexomux json = %+v, want 0.1.2 -> 0.1.3 update_available=true notable=false", item)
+		gmuxItem := findItem(t, stdout.Bytes(), releases.GmuxBinaryName)
+		if gmuxItem.Installed != "0.1.3" || gmuxItem.Latest != "0.1.4" || !gmuxItem.UpdateAvailable || gmuxItem.Notable == nil || *gmuxItem.Notable {
+			t.Fatalf("gmux json = %+v, want 0.1.3 -> 0.1.4 update_available=true notable=false", gmuxItem)
+		}
+		gridItem := findItem(t, stdout.Bytes(), releases.GridBinaryName)
+		if gridItem.Installed != "0.1.0" || gridItem.Latest != "0.1.0" || gridItem.UpdateAvailable || gridItem.Notable == nil || *gridItem.Notable {
+			t.Fatalf("grid json = %+v, want up to date with notable=false", gridItem)
 		}
 	})
 
-	t.Run("managed current (0.1.3) reports up to date", func(t *testing.T) {
+	t.Run("managed current reports up to date", func(t *testing.T) {
 		home := filepath.Join(t.TempDir(), "shll-home")
 		t.Setenv(releases.EnvShllHome, home)
-		seedManagedHexomux(t, home, "0.1.3")
-		checkUpdatesManifestServer(t, http.StatusOK, hexomuxManifest)
+		seedManagedGmux(t, home, "0.1.4")
+		seedManagedGrid(t, home, "0.1.0")
+		checkUpdatesManifestServer(t, http.StatusOK, manifest)
 		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
@@ -853,26 +879,30 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
 			t.Fatalf("runCheckUpdates err = %v", err)
 		}
-		item := findHexomuxItem(t, stdout.Bytes())
-		if item.Installed != "0.1.3" || item.Latest != "0.1.3" || item.UpdateAvailable || item.Notable == nil || *item.Notable {
-			t.Fatalf("hexomux json = %+v, want up to date with notable=false", item)
+		gmuxItem := findItem(t, stdout.Bytes(), releases.GmuxBinaryName)
+		if gmuxItem.Installed != "0.1.4" || gmuxItem.Latest != "0.1.4" || gmuxItem.UpdateAvailable || gmuxItem.Notable == nil || *gmuxItem.Notable {
+			t.Fatalf("gmux json = %+v, want up to date with notable=false", gmuxItem)
 		}
 
 		stdout.Reset()
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
 			t.Fatalf("runCheckUpdates table err = %v", err)
 		}
-		if !strings.Contains(stdout.String(), "0.1.3") || !strings.Contains(stdout.String(), checkStatusUpToDate) {
-			t.Fatalf("expected up to date hexomux row:\n%s", stdout.String())
+		if !strings.Contains(stdout.String(), "0.1.4") || !strings.Contains(stdout.String(), checkStatusUpToDate) {
+			t.Fatalf("expected up to date gmux row:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("released backend falls back to GitHub redirect when manifest omits hexomux", func(t *testing.T) {
+	t.Run("released backend falls back to GitHub redirect when manifest omits gmux and grid", func(t *testing.T) {
 		home := filepath.Join(t.TempDir(), "shll-home")
 		t.Setenv(releases.EnvShllHome, home)
-		seedManagedHexomux(t, home, "0.1.0")
+		seedManagedGmux(t, home, "0.1.3")
+		seedManagedGrid(t, home, "0.1.0")
 		checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
-		checkUpdatesRedirectServer(t, map[string]string{releases.HexomuxRepo: "v0.2.0"})
+		checkUpdatesRedirectServer(t, map[string]string{
+			releases.GmuxRepo: "v0.2.0",
+			releases.GridRepo: "v0.2.0",
+		})
 		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
@@ -881,16 +911,20 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, true); err != nil {
 			t.Fatalf("runCheckUpdates err = %v", err)
 		}
-		item := findHexomuxItem(t, stdout.Bytes())
-		if item.Installed != "0.1.0" || item.Latest != "0.2.0" || item.Notify != versions.NotifyMinor || !item.UpdateAvailable || item.Notable == nil || !*item.Notable {
-			t.Fatalf("hexomux fallback json = %+v", item)
+		gmuxItem := findItem(t, stdout.Bytes(), releases.GmuxBinaryName)
+		if gmuxItem.Installed != "0.1.3" || gmuxItem.Latest != "0.2.0" || gmuxItem.Notify != versions.NotifyMinor || !gmuxItem.UpdateAvailable || gmuxItem.Notable == nil || !*gmuxItem.Notable {
+			t.Fatalf("gmux fallback json = %+v", gmuxItem)
+		}
+		gridItem := findItem(t, stdout.Bytes(), releases.GridBinaryName)
+		if gridItem.Installed != "0.1.0" || gridItem.Latest != "0.2.0" || gridItem.Notify != versions.NotifyMinor || !gridItem.UpdateAvailable || gridItem.Notable == nil || !*gridItem.Notable {
+			t.Fatalf("grid fallback json = %+v", gridItem)
 		}
 	})
 
-	t.Run("released backend degrades per-tool when manifest omits hexomux and fallback fails", func(t *testing.T) {
+	t.Run("released backend degrades per-tool when manifest omits gmux and fallback fails", func(t *testing.T) {
 		home := filepath.Join(t.TempDir(), "shll-home")
 		t.Setenv(releases.EnvShllHome, home)
-		seedManagedHexomux(t, home, "0.1.0")
+		seedManagedGmux(t, home, "0.1.4")
 		checkUpdatesManifestServer(t, http.StatusOK, happyManifest)
 		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
@@ -900,16 +934,20 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
 			t.Fatalf("runCheckUpdates err = %v, want nil (per-tool degradation)", err)
 		}
-		if !strings.Contains(stdout.String(), "hexomux") || !strings.Contains(stdout.String(), checkStatusUnavailable) {
-			t.Fatalf("expected hexomux unavailable in table:\n%s", stdout.String())
+		if !strings.Contains(stdout.String(), "gmux") || !strings.Contains(stdout.String(), checkStatusUnavailable) {
+			t.Fatalf("expected gmux unavailable in table:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("github backend resolves managed hexomux without notify or notable", func(t *testing.T) {
+	t.Run("github backend resolves managed gmux and grid without notify or notable", func(t *testing.T) {
 		home := filepath.Join(t.TempDir(), "shll-home")
 		t.Setenv(releases.EnvShllHome, home)
-		seedManagedHexomux(t, home, "0.1.0")
-		checkUpdatesRedirectServer(t, map[string]string{releases.HexomuxRepo: "v0.1.3"})
+		seedManagedGmux(t, home, "0.1.3")
+		seedManagedGrid(t, home, "0.1.0")
+		checkUpdatesRedirectServer(t, map[string]string{
+			releases.GmuxRepo: "v0.1.4",
+			releases.GridRepo: "v0.2.0",
+		})
 		checkUpdatesManifestGuard(t)
 		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
 			return proc.Result{Err: proc.ErrNotFound}
@@ -919,9 +957,13 @@ func TestCheckUpdates_ManagedHexomux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceGithub, true); err != nil {
 			t.Fatalf("runCheckUpdates github err = %v", err)
 		}
-		item := findHexomuxItem(t, stdout.Bytes())
-		if item.Installed != "0.1.0" || item.Latest != "0.1.3" || !item.UpdateAvailable || item.Notify != "" || item.Notable != nil {
-			t.Fatalf("hexomux github json = %+v, want notify/notable omitted", item)
+		gmuxItem := findItem(t, stdout.Bytes(), releases.GmuxBinaryName)
+		if gmuxItem.Installed != "0.1.3" || gmuxItem.Latest != "0.1.4" || !gmuxItem.UpdateAvailable || gmuxItem.Notify != "" || gmuxItem.Notable != nil {
+			t.Fatalf("gmux github json = %+v, want notify/notable omitted", gmuxItem)
+		}
+		gridItem := findItem(t, stdout.Bytes(), releases.GridBinaryName)
+		if gridItem.Installed != "0.1.0" || gridItem.Latest != "0.2.0" || !gridItem.UpdateAvailable || gridItem.Notify != "" || gridItem.Notable != nil {
+			t.Fatalf("grid github json = %+v, want notify/notable omitted", gridItem)
 		}
 	})
 }

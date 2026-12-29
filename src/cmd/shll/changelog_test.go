@@ -661,27 +661,42 @@ func TestCmdShllNoNetHTTP(t *testing.T) {
 	}
 }
 
-func TestChangelog_RejectsCanaryTargets(t *testing.T) {
+func TestChangelog_SupportsGridAndGmuxAndRejectsLegacyCanary(t *testing.T) {
+	changelogServer(t, map[string]string{
+		"grid": `[{"tag_name":"v0.2.0","name":"v0.2.0","body":"- initial stable grid"}]`,
+		"gmux": `[{"tag_name":"v0.1.4","name":"gmux v0.1.4","body":"- ship gmux and gmuxd identities"}]`,
+	})
+
+	var stdout, stderr bytes.Buffer
+	if err := runChangelog(context.Background(), &stdout, &stderr, []string{"gmux@0.1.3..0.1.4", "grid@0.1.0..0.2.0"}); err != nil {
+		t.Fatalf("runChangelog(grid, gmux) err = %v, stderr=%s", err, stderr.String())
+	}
+	out := stdout.String()
+	gridIdx := strings.Index(out, "grid")
+	gmuxIdx := strings.Index(out, "gmux")
+	if gridIdx < 0 || gmuxIdx < 0 || gridIdx >= gmuxIdx {
+		t.Fatalf("expected grid before gmux in changelog output:\n%s", out)
+	}
+	if !strings.Contains(out, "initial stable grid") || !strings.Contains(out, "ship gmux and gmuxd identities") {
+		t.Errorf("missing release bodies in output:\n%s", out)
+	}
+
 	for _, args := range [][]string{
 		{"hexokit-grid"},
 		{"xk-grid"},
-		{"hexokit-grid@4.1.0-grid.1..4.1.0-grid.2"},
-		{"hexokit-grid", "wt"},
+		{"hexomux"},
 	} {
-		t.Run(strings.Join(args, " "), func(t *testing.T) {
+		t.Run("rejects_"+strings.Join(args, "_"), func(t *testing.T) {
 			f := &fakeRunner{}
 			installFakeRunner(t, f)
 
-			var stdout, stderr bytes.Buffer
-			err := runChangelog(context.Background(), &stdout, &stderr, args)
+			var outBuf, errBuf bytes.Buffer
+			err := runChangelog(context.Background(), &outBuf, &errBuf, args)
 			if !errors.Is(err, errSilent) {
 				t.Fatalf("runChangelog(%v) err = %v, want errSilent", args, err)
 			}
-			if stdout.Len() != 0 {
-				t.Errorf("expected empty stdout, got:\n%s", stdout.String())
-			}
-			if !strings.Contains(stderr.String(), "not supported by changelog") {
-				t.Errorf("stderr = %q, want canary rejection message", stderr.String())
+			if !strings.Contains(errBuf.String(), "unknown target") {
+				t.Errorf("stderr = %q, want unknown target error", errBuf.String())
 			}
 			if len(f.recordedCalls()) != 0 {
 				t.Errorf("expected zero subprocess calls, got %+v", f.recordedCalls())

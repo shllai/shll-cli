@@ -80,13 +80,13 @@ func TestProbeTmuxStatus_SystemAndManaged(t *testing.T) {
 	}
 }
 
-func TestProbeHexomuxStatus(t *testing.T) {
-	seedHexomux := func(t *testing.T, home, ver string) {
+func TestProbeGmuxStatus(t *testing.T) {
+	seedGmux := func(t *testing.T, home, ver string) {
 		t.Helper()
-		seedDirectInstall(t, home, releases.HexomuxBinaryName, ver, map[string]string{
-			releases.HexomuxBinaryName: "hexomux-" + ver,
-			releases.HexomuxDaemonName: "hexomuxd-" + ver,
-		}, releases.HexomuxSpec().Symlinks)
+		seedDirectInstall(t, home, releases.GmuxBinaryName, ver, map[string]string{
+			releases.GmuxBinaryName: "gmux-" + ver,
+			releases.GmuxDaemonName: "gmuxd-" + ver,
+		}, releases.GmuxSpec().Symlinks)
 	}
 
 	t.Run("absent when neither managed nor on PATH", func(t *testing.T) {
@@ -95,67 +95,70 @@ func TestProbeHexomuxStatus(t *testing.T) {
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(string) string { return "" }
 
-		st := probeHexomuxStatus(context.Background(), home)
-		if st != (hexomuxStatus{}) {
-			t.Fatalf("got %+v, want zero hexomuxStatus", st)
+		st := probeGmuxStatus(context.Background(), home)
+		if st != (gmuxStatus{}) {
+			t.Fatalf("got %+v, want zero gmuxStatus", st)
 		}
 	})
 
-	t.Run("system PATH hexomux fallback", func(t *testing.T) {
+	t.Run("system PATH gmux fallback", func(t *testing.T) {
 		home := t.TempDir()
 		prevPath := proc.Path
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(name string) string {
-			if name == releases.HexomuxBinaryName {
-				return "/usr/local/bin/hexomux"
+			if name == releases.GmuxBinaryName {
+				return "/usr/local/bin/gmux"
 			}
 			return ""
 		}
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == "/usr/local/bin/hexomux" && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			if req.Name == "/usr/local/bin/gmux" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gmux version v0.1.3\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
 
-		st := probeHexomuxStatus(context.Background(), home)
-		if !st.Installed || st.Managed || !st.VersionOK || st.Version != "v0.1.0" || st.Source != releases.HexomuxSourceSystem || st.BinPath != "/usr/local/bin/hexomux" {
-			t.Fatalf("system hexomux status = %+v", st)
+		st := probeGmuxStatus(context.Background(), home)
+		if !st.Installed || st.Managed || !st.VersionOK || st.Version != "v0.1.3" || st.Source != releases.GmuxSourceSystem || st.BinPath != "/usr/local/bin/gmux" {
+			t.Fatalf("system gmux status = %+v", st)
 		}
 	})
 
-	t.Run("managed preferred over system PATH", func(t *testing.T) {
+	t.Run("managed preferred over system PATH and records PATH shadow collision", func(t *testing.T) {
 		home := t.TempDir()
-		seedHexomux(t, home, "0.1.3")
+		seedGmux(t, home, "0.1.4")
 		prevPath := proc.Path
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(name string) string {
-			if name == releases.HexomuxBinaryName {
-				return "/usr/local/bin/hexomux"
+			if name == releases.GmuxBinaryName {
+				return "/usr/local/bin/gmux"
 			}
 			return ""
 		}
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
 			}
-			if req.Name == "/usr/local/bin/hexomux" && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			if req.Name == "/usr/local/bin/gmux" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gmux version v0.1.3\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
 
-		st := probeHexomuxStatus(context.Background(), home)
-		if !st.Installed || !st.Managed || !st.DaemonPresent || !st.VersionOK || st.Version != "v0.1.3" || st.ManagedVersion != "0.1.3" || st.Source != releases.HexomuxSourceManaged || st.BinPath != managedBin {
-			t.Fatalf("managed hexomux status = %+v", st)
+		st := probeGmuxStatus(context.Background(), home)
+		if !st.Installed || !st.Managed || !st.DaemonPresent || !st.VersionOK || st.Version != "v0.1.4" || st.ManagedVersion != "0.1.4" || st.Source != releases.GmuxSourceManaged || st.BinPath != managedBin || st.ShadowedBy != "/usr/local/bin/gmux" {
+			t.Fatalf("managed gmux status = %+v", st)
 		}
 	})
 
 	t.Run("broken managed --version reports Installed but not VersionOK or Managed", func(t *testing.T) {
 		home := t.TempDir()
-		seedHexomux(t, home, "0.1.3")
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		seedGmux(t, home, "0.1.4")
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
 				return proc.Result{ExitCode: 1, Err: os.ErrInvalid}
@@ -163,29 +166,32 @@ func TestProbeHexomuxStatus(t *testing.T) {
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
 
-		st := probeHexomuxStatus(context.Background(), home)
-		if !st.Installed || st.Managed || !st.DaemonPresent || st.VersionOK || st.Version != "" || st.ManagedVersion != "0.1.3" || st.Source != releases.HexomuxSourceManaged {
-			t.Fatalf("broken managed hexomux status = %+v", st)
+		st := probeGmuxStatus(context.Background(), home)
+		if !st.Installed || st.Managed || !st.DaemonPresent || st.VersionOK || st.Version != "" || st.ManagedVersion != "0.1.4" || st.Source != releases.GmuxSourceManaged {
+			t.Fatalf("broken managed gmux status = %+v", st)
 		}
 	})
 
-	t.Run("missing hexomuxd companion reports DaemonPresent=false and Managed=false", func(t *testing.T) {
+	t.Run("missing gmuxd companion reports DaemonPresent=false and Managed=false", func(t *testing.T) {
 		home := t.TempDir()
-		seedHexomux(t, home, "0.1.3")
-		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
+		seedGmux(t, home, "0.1.4")
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.GmuxDaemonName)); err != nil {
 			t.Fatal(err)
 		}
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
 
-		st := probeHexomuxStatus(context.Background(), home)
-		if !st.Installed || st.Managed || st.DaemonPresent || !st.VersionOK || st.Version != "v0.1.3" || st.ManagedVersion != "0.1.3" || st.Source != releases.HexomuxSourceManaged {
-			t.Fatalf("missing hexomuxd status = %+v", st)
+		st := probeGmuxStatus(context.Background(), home)
+		if !st.Installed || st.Managed || st.DaemonPresent || !st.VersionOK || st.Version != "v0.1.4" || st.ManagedVersion != "0.1.4" || st.Source != releases.GmuxSourceManaged {
+			t.Fatalf("missing gmuxd status = %+v", st)
 		}
 	})
 }
@@ -397,12 +403,12 @@ func TestCleanupLegacyBrewFormulas_NoTapFastPath(t *testing.T) {
 	assertBrewQuietEnv(t, calls[0])
 }
 
-func TestProbeHexokitGridStatus(t *testing.T) {
+func TestProbeGridStatus(t *testing.T) {
 	seedGrid := func(t *testing.T, home, ver string) {
 		t.Helper()
-		seedDirectInstall(t, home, releases.HexokitGridBinaryName, ver, map[string]string{
-			releases.HexokitGridBinaryName: "grid-" + ver,
-		}, releases.HexokitGridSpec().Symlinks)
+		seedDirectInstall(t, home, releases.GridBinaryName, ver, map[string]string{
+			releases.GridBinaryName: "grid-" + ver,
+		}, releases.GridSpec().Symlinks)
 	}
 
 	t.Run("absent when neither managed nor on PATH", func(t *testing.T) {
@@ -411,98 +417,92 @@ func TestProbeHexokitGridStatus(t *testing.T) {
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(string) string { return "" }
 
-		st := probeHexokitGridStatus(context.Background(), home)
-		if st != (hexokitGridStatus{}) {
-			t.Fatalf("got %+v, want zero hexokitGridStatus", st)
+		st := probeGridStatus(context.Background(), home)
+		if st != (gridStatus{}) {
+			t.Fatalf("got %+v, want zero gridStatus", st)
 		}
 	})
 
-	t.Run("system PATH xk-grid fallback", func(t *testing.T) {
+	t.Run("system PATH grid fallback", func(t *testing.T) {
 		home := t.TempDir()
 		prevPath := proc.Path
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(name string) string {
-			if name == releases.HexokitGridAliasName {
-				return "/usr/local/bin/xk-grid"
+			if name == releases.GridBinaryName {
+				return "/usr/local/bin/grid"
 			}
 			return ""
 		}
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == "/usr/local/bin/xk-grid" && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.2\n")}
+			if req.Name == "/usr/local/bin/grid" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}})
 
-		st := probeHexokitGridStatus(context.Background(), home)
-		if !st.Installed || st.Managed || !st.VersionOK || st.Version != "v4.1.0-grid.2" || st.Source != releases.HexokitGridSourceSystem || st.BinPath != "/usr/local/bin/xk-grid" {
-			t.Fatalf("system hexokit-grid status = %+v", st)
+		st := probeGridStatus(context.Background(), home)
+		if !st.Installed || st.Managed || !st.VersionOK || st.Version != "v0.1.0" || st.Source != releases.GridSourceSystem || st.BinPath != "/usr/local/bin/grid" {
+			t.Fatalf("system grid status = %+v", st)
 		}
 	})
 
-	t.Run("managed preferred over system PATH and isolated from stable hexokit", func(t *testing.T) {
+	t.Run("managed preferred over system PATH, records shadow collision, isolated from hexokit", func(t *testing.T) {
 		home := t.TempDir()
-		seedGrid(t, home, "4.1.0-grid.3")
+		seedGrid(t, home, "0.1.0")
 		prevPath := proc.Path
 		t.Cleanup(func() { proc.Path = prevPath })
 		proc.Path = func(name string) string {
-			if name == releases.HexokitGridBinaryName {
-				return "/usr/local/bin/hexokit-grid"
+			if name == releases.GridBinaryName {
+				return "/usr/local/bin/grid"
 			}
 			return ""
 		}
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		managedBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
 		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
 		}}
 		installFakeRunner(t, f)
 
-		st := probeHexokitGridStatus(context.Background(), home)
-		if !st.Installed || !st.Managed || !st.AliasPresent || !st.VersionOK || st.Version != "v4.1.0-grid.3" || st.ManagedVersion != "4.1.0-grid.3" || st.Source != releases.HexokitGridSourceManaged || st.BinPath != managedBin {
-			t.Fatalf("managed hexokit-grid status = %+v", st)
+		st := probeGridStatus(context.Background(), home)
+		if !st.Installed || !st.Managed || !st.LinkValid || !st.VersionOK || st.Version != "v0.1.0" || st.ManagedVersion != "0.1.0" || st.Source != releases.GridSourceManaged || st.BinPath != managedBin || st.ShadowedBy != "/usr/local/bin/grid" {
+			t.Fatalf("managed grid status = %+v", st)
 		}
 		for _, c := range f.recordedCalls() {
 			if filepath.Base(c.Name) == hexokitToolName {
-				t.Errorf("probeHexokitGridStatus must not invoke stable hexokit: %+v", c)
+				t.Errorf("probeGridStatus must not invoke stable hexokit: %+v", c)
 			}
 		}
 	})
 
-	t.Run("missing bin/xk-grid alias symlink reports AliasPresent=false and Managed=false", func(t *testing.T) {
+	t.Run("foreign file colliding at bin/grid reports LinkValid=false and Managed=false", func(t *testing.T) {
 		home := t.TempDir()
-		seedGrid(t, home, "4.1.0-grid.3")
-		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexokitGridAliasName)); err != nil {
+		seedGrid(t, home, "0.1.0")
+		_ = os.Remove(filepath.Join(releases.BinDir(home), releases.GridBinaryName))
+		if err := os.WriteFile(filepath.Join(releases.BinDir(home), releases.GridBinaryName), []byte("foreign"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
-		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
-			if req.Name == managedBin && slices.Equal(req.Args, []string{"--version"}) {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
-			}
-			return proc.Result{Err: proc.ErrNotFound}
-		}})
 
-		st := probeHexokitGridStatus(context.Background(), home)
-		if !st.Installed || st.Managed || st.AliasPresent || !st.VersionOK || st.Version != "v4.1.0-grid.3" || st.ManagedVersion != "4.1.0-grid.3" || st.Source != releases.HexokitGridSourceManaged {
-			t.Fatalf("missing xk-grid status = %+v", st)
+		st := probeGridStatus(context.Background(), home)
+		if !st.Installed || st.Managed || st.LinkValid || st.ManagedVersion != "0.1.0" {
+			t.Fatalf("colliding bin/grid status = %+v", st)
 		}
 	})
 }
 
-func TestRunPostUpdateHook_HexokitGridIsolated(t *testing.T) {
+func TestRunPostUpdateHook_GridIsolated(t *testing.T) {
 	home := t.TempDir()
 	binDir := releases.BinDir(home)
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gridBin := filepath.Join(binDir, releases.HexokitGridBinaryName)
+	gridBin := filepath.Join(binDir, releases.GridBinaryName)
 	if err := os.WriteFile(gridBin, []byte("grid"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	gridTool, _ := canaryTool(releases.HexokitGridBinaryName)
+	gridTool, _ := rosterTool(releases.GridBinaryName)
 
 	t.Run("advertises --post-swap", func(t *testing.T) {
 		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
@@ -515,19 +515,19 @@ func TestRunPostUpdateHook_HexokitGridIsolated(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		runPostUpdateHook(context.Background(), home, &stdout, &stderr, "shll update", gridTool)
 		if !invocationsContain(f.recordedCalls(), gridBin, "update", "--post-swap") {
-			t.Errorf("expected `hexokit-grid update --post-swap`, calls: %+v", f.recordedCalls())
+			t.Errorf("expected `grid update --post-swap`, calls: %+v", f.recordedCalls())
 		}
 		for _, c := range f.recordedCalls() {
 			if filepath.Base(c.Name) == hexokitToolName {
-				t.Errorf("canary post-swap must not invoke stable hexokit: %+v", c)
+				t.Errorf("grid post-swap must not invoke stable hexokit: %+v", c)
 			}
 		}
 	})
 
-	t.Run("fallback to hexokit-grid daemon restart", func(t *testing.T) {
+	t.Run("fallback to grid daemon restart", func(t *testing.T) {
 		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--help"}) {
-				return proc.Result{Stdout: []byte("Usage: hexokit-grid update\n")}
+				return proc.Result{Stdout: []byte("Usage: grid update\n")}
 			}
 			return proc.Result{}
 		}}
@@ -535,7 +535,7 @@ func TestRunPostUpdateHook_HexokitGridIsolated(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 		runPostUpdateHook(context.Background(), home, &stdout, &stderr, "shll update", gridTool)
 		if !invocationsContain(f.recordedCalls(), gridBin, "daemon", "restart", "--if-running") {
-			t.Errorf("expected `hexokit-grid daemon restart --if-running`, calls: %+v", f.recordedCalls())
+			t.Errorf("expected `grid daemon restart --if-running`, calls: %+v", f.recordedCalls())
 		}
 	})
 }
