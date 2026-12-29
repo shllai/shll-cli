@@ -23,7 +23,6 @@ const (
 
 const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
 const hexomuxPreviewRepo = "shllai/" + releases.HexomuxRepo
-const hexokitGridPreviewRepo = "shllai/" + releases.HexokitGridRepo
 
 const tmuxPreviewVersionPlaceholder = "<latest>"
 
@@ -199,43 +198,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	}
 
 	total := len(reqs) + len(delegatedMissing)
-	succeeded := 0
-	anyFailed := false
-	completed := 0
-	var progMu sync.Mutex
-
-	if len(reqs) > 0 {
-		progress.set(0)
-		results := releases.InstallAll(ctx, home, reqs, func(ev releases.InstallEvent) {
-			if ev.Stage != "installed" && ev.Stage != "failed" {
-				return
-			}
-			progMu.Lock()
-			completed++
-			pct := completed * 100 / total
-			if ev.Stage == "failed" {
-				progress.errorState(pct)
-			} else {
-				progress.set(pct)
-			}
-			progMu.Unlock()
-		})
-
-		for i, res := range results {
-			pos := i + 1
-			if pos > 1 {
-				fmt.Fprintln(stdout)
-			}
-			printToolHeader(stdout, res.Name, pos, total, color)
-			if res.Err != nil {
-				anyFailed = true
-				fmt.Fprintf(stderr, "shll install: %s: %v\n", res.Name, res.Err)
-				continue
-			}
-			succeeded++
-			fmt.Fprintf(stdout, "installed %s %s\n", res.Name, res.Version)
-		}
-	}
+	succeeded, anyFailed := runDirectInstallBatch(ctx, home, reqs, total, progress, stdout, stderr, color)
 
 	pos := len(reqs)
 	for _, t := range delegatedMissing {
@@ -338,7 +301,7 @@ func runCanaryInstall(ctx context.Context, env func(string) string, stdout, stde
 		for _, t := range canaryMissing {
 			rows = append(rows, previewRow{
 				label: t.Name,
-				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), hexokitGridPreviewRepo),
+				cmd:   fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), t.Repo),
 			})
 		}
 		printInstallPreview(stdout, rows)
@@ -359,8 +322,28 @@ func runCanaryInstall(ctx context.Context, env func(string) string, stdout, stde
 	}
 
 	total := len(reqs)
-	succeeded := 0
-	anyFailed := false
+	succeeded, anyFailed := runDirectInstallBatch(ctx, home, reqs, total, progress, stdout, stderr, color)
+
+	if anyFailed {
+		progress.errorState(100)
+	} else {
+		progress.set(100)
+	}
+	fmt.Fprintln(stdout)
+	printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
+
+	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
+
+	if anyFailed {
+		return errSilent
+	}
+	return nil
+}
+
+func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.InstallRequest, total int, progress *progressReporter, stdout, stderr io.Writer, color bool) (succeeded int, anyFailed bool) {
+	if len(reqs) == 0 {
+		return 0, false
+	}
 	completed := 0
 	var progMu sync.Mutex
 
@@ -394,21 +377,7 @@ func runCanaryInstall(ctx context.Context, env func(string) string, stdout, stde
 		succeeded++
 		fmt.Fprintf(stdout, "installed %s %s\n", res.Name, res.Version)
 	}
-
-	if anyFailed {
-		progress.errorState(100)
-	} else {
-		progress.set(100)
-	}
-	fmt.Fprintln(stdout)
-	printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
-
-	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
-
-	if anyFailed {
-		return errSilent
-	}
-	return nil
+	return succeeded, anyFailed
 }
 
 func installDirectPreviewRows(needsTmux, needsHexomux bool, directMissing, delegatedMissing []Tool) []previewRow {

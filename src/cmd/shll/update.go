@@ -237,18 +237,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			hasDirect: hexomuxSt.Managed,
 		})
 		if gridSt := probeHexokitGridStatus(ctx, home); gridSt.Installed {
-			beforeVer := changelog.NormalizeVer(gridSt.ManagedVersion)
-			if beforeVer == "" {
-				beforeVer = changelog.NormalizeVer(gridSt.Version)
-			}
-			directCandidates = append(directCandidates, updateDirectTarget{
-				tool:         hexokitGridTool,
-				spec:         hexokitGridTool.releaseSpec(),
-				label:        hexokitGridTool.Name,
-				beforeVer:    beforeVer,
-				hasDirect:    gridSt.Managed,
-				isPrerelease: true,
-			})
+			directCandidates = append(directCandidates, hexokitGridUpdateCandidate(hexokitGridTool, gridSt))
 		}
 	} else {
 		for _, t := range selected {
@@ -269,19 +258,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 
 	for _, t := range selected {
 		if t.Name == hexokitGridToolName {
-			gridSt := probeHexokitGridStatus(ctx, home)
-			beforeVer := changelog.NormalizeVer(gridSt.ManagedVersion)
-			if beforeVer == "" {
-				beforeVer = changelog.NormalizeVer(gridSt.Version)
-			}
-			directCandidates = append(directCandidates, updateDirectTarget{
-				tool:         t,
-				spec:         t.releaseSpec(),
-				label:        t.Name,
-				beforeVer:    beforeVer,
-				hasDirect:    gridSt.Managed,
-				isPrerelease: true,
-			})
+			directCandidates = append(directCandidates, hexokitGridUpdateCandidate(t, probeHexokitGridStatus(ctx, home)))
 			continue
 		}
 		if t.directManaged() {
@@ -699,6 +676,21 @@ func spawnDetachedTmuxCycle(home string, servers []string, hexokitSwapped bool, 
 		return
 	}
 	fmt.Fprintf(stdout, detachedCycleNoteFmt+"\n", strings.Join(servers, ", "))
+}
+
+func hexokitGridUpdateCandidate(t Tool, st hexokitGridStatus) updateDirectTarget {
+	beforeVer := changelog.NormalizeVer(st.ManagedVersion)
+	if beforeVer == "" {
+		beforeVer = changelog.NormalizeVer(st.Version)
+	}
+	return updateDirectTarget{
+		tool:         t,
+		spec:         t.releaseSpec(),
+		label:        t.Name,
+		beforeVer:    beforeVer,
+		hasDirect:    st.Managed,
+		isPrerelease: true,
+	}
 }
 
 func directOrLegacyBeforeVersion(ctx context.Context, home string, hasLegacyTap bool, t Tool, formula string, isSelf bool) (before string, hasDirect, fromBrew bool) {

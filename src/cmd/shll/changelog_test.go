@@ -660,3 +660,32 @@ func TestCmdShllNoNetHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestChangelog_RejectsCanaryTargets(t *testing.T) {
+	for _, args := range [][]string{
+		{"hexokit-grid"},
+		{"xk-grid"},
+		{"hexokit-grid@4.1.0-grid.1..4.1.0-grid.2"},
+		{"hexokit-grid", "wt"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			f := &fakeRunner{}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			err := runChangelog(context.Background(), &stdout, &stderr, args)
+			if !errors.Is(err, errSilent) {
+				t.Fatalf("runChangelog(%v) err = %v, want errSilent", args, err)
+			}
+			if stdout.Len() != 0 {
+				t.Errorf("expected empty stdout, got:\n%s", stdout.String())
+			}
+			if !strings.Contains(stderr.String(), "not supported by changelog") {
+				t.Errorf("stderr = %q, want canary rejection message", stderr.String())
+			}
+			if len(f.recordedCalls()) != 0 {
+				t.Errorf("expected zero subprocess calls, got %+v", f.recordedCalls())
+			}
+		})
+	}
+}

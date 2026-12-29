@@ -151,13 +151,13 @@
 
 ### Phase 2: Canary Roster Entry, Probes & Hooks (`cmd/shll`)
 
-- [x] T004 Update `src/cmd/shll/tools.go` (and `src/cmd/shll/skill.go` lookup) to add `Tool.PrereleaseMarker`, `hexokitGridTool`, `CanaryRoster`, `canaryTool`, and canary support in `resolveToolAlias`, `resolveTargets`, and `validTargets`, plus unit tests in `src/cmd/shll/tools_test.go` <!-- R3 -->
+- [x] T004 Update `src/cmd/shll/tools.go` (and `src/cmd/shll/skill.go` lookup) to add `Tool.PrereleaseMarker`, `hexokitGridTool`, `CanaryRoster`, `canaryTool`, and canary support in `resolveToolAlias`, `resolveTargets`, and `validTargets`, plus unit tests in `src/cmd/shll/tools_test.go` <!-- R3 --> <!-- rework: guard src/cmd/shll/changelog.go parseChangelogSpecs against CanaryRoster targets so shll changelog hexokit-grid / xk-grid does not silently run a whole-roster sweep -->
 - [x] T005 Update `src/cmd/shll/direct.go` to add `hexokitGridStatus`, `probeHexokitGridStatus(ctx, home)`, and symmetric `hexokit-grid` `--post-swap` handling in `runPostUpdateHook`, plus unit tests in `src/cmd/shll/direct_test.go` <!-- R4 -->
 
 ### Phase 3: CLI Lifecycle Commands (`install`, `update`, `version`, `doctor`, `uninstall`)
 
-- [x] T006 Update `src/cmd/shll/install.go` to support opt-in `shll install hexokit-grid` / `xk-grid` (ensuring managed `hexomux`, `--dry-run`, idempotency, preserving bare `shll install` and non-canary arg rejection) and add tests in `src/cmd/shll/install_test.go` <!-- R5 -->
-- [x] T007 Update `src/cmd/shll/update.go` to include `hexokit-grid` in bare `shll update` only when installed, support `shll update hexokit-grid` / `xk-grid` with `ComparePrereleaseTags`, ensure managed `hexomux` if missing, run isolated `PostUpdate`, avoid `--allow-major`/`tmux`/brew/agent-skill/stable-changelog cross-talk, and add coexistence & update tests in `src/cmd/shll/update_test.go` <!-- R6 -->
+- [x] T006 Update `src/cmd/shll/install.go` to support opt-in `shll install hexokit-grid` / `xk-grid` (ensuring managed `hexomux`, `--dry-run`, idempotency, preserving bare `shll install` and non-canary arg rejection) and add tests in `src/cmd/shll/install_test.go` <!-- R5 --> <!-- rework: extract shared releases.InstallAll progress/result helper used by both runInstall and runCanaryInstall; use "shllai/" + t.Repo in dry-run preview -->
+- [x] T007 Update `src/cmd/shll/update.go` to include `hexokit-grid` in bare `shll update` only when installed, support `shll update hexokit-grid` / `xk-grid` with `ComparePrereleaseTags`, ensure managed `hexomux` if missing, run isolated `PostUpdate`, avoid `--allow-major`/`tmux`/brew/agent-skill/stable-changelog cross-talk, and add coexistence & update tests in `src/cmd/shll/update_test.go` <!-- R6 --> <!-- rework: extract hexokitGridUpdateCandidate helper to eliminate duplicate updateDirectTarget construction -->
 - [x] T008 [P] Update `src/cmd/shll/version.go` and `src/cmd/shll/doctor.go` to conditionally include `hexokit-grid` when installed (omitted when absent; `doctor` checks `--version` + managed `xk-grid` symlink + `shll-managed`/`system` source in text and `--json`) and add tests in `src/cmd/shll/version_test.go` and `src/cmd/shll/doctor_test.go` <!-- R7 -->
 - [x] T009 [P] Update `src/cmd/shll/uninstall.go` to support targeted `shll uninstall hexokit-grid` / `xk-grid` (isolated removal, canary hints, `--dry-run`/`--yes`/non-TTY gate, preserving non-canary arg rejection) and bare `shll uninstall` cleanup of `hexokit-grid`, and add tests in `src/cmd/shll/uninstall_test.go` <!-- R8 -->
 
@@ -176,46 +176,51 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `src/internal/releases/hexokit_grid.go` exports `HexokitGridSpec()`, `HexokitGridInstalled(home)`, `MatchesPrereleaseTag`, `ComparePrereleaseTags`, and named constants; `v4.1.0-grid.10 > v4.1.0-grid.2` holds numerically
-- [ ] A-002 R2: `LatestPrereleaseTag` resolves the highest non-draft `v*-grid.*` GitHub Prerelease on `shllai/hexokit`, `ResolveRelease` dispatches prerelease specs without altering `/releases/latest` redirect resolution for stable tools, and `VerifyAndInstall` SHA-256-verifies and atomically swaps `libexec/hexokit-grid/<ver>/`, `current`, `bin/hexokit-grid`, and `bin/xk-grid`
-- [ ] A-003 R3: `hexokitGridTool` lives in `CanaryRoster` (leaving `Roster` unchanged), `xk-grid` resolves silently as a non-legacy alias to `hexokit-grid`, and `validTargets()` lists canonical `hexokit-grid` without advertising aliases
-- [ ] A-004 R4: `probeHexokitGridStatus(ctx, home)` probes managed layout first (including `xk-grid` alias completeness and bounded local `--version`) before system PATH, and `runPostUpdateHook` runs `hexokit-grid update --post-swap` (with `daemon restart --if-running` fallback) isolated from stable `hexokit`
-- [ ] A-005 R5: `shll install hexokit-grid` (and `xk-grid`) ensures managed `hexomux` is present and installs `hexokit-grid` (including `--dry-run` and idempotency), while bare `shll install` never installs `hexokit-grid` and non-canary positional args still fail with `installToolNamesRejected`
-- [ ] A-006 R6: Bare `shll update` updates `hexokit-grid` only when installed (zero API calls when absent); `shll update hexokit-grid` upgrades across `v*-grid.*` prereleases via atomic swap + `hexokit-grid update --post-swap`, ensures `hexomux` if missing, and stays completely isolated from stable `hexokit`, `--allow-major`, `tmux` cycling, Homebrew cleanup, agent skills, and stable release-notes digests
-- [ ] A-007 R7: `shll version` and `shll doctor` (text and `--json`) include `hexokit-grid` when installed (reporting version, source, and failing on broken `--version` or missing managed `bin/xk-grid`) and omit it when absent so stable-only runs remain unchanged and exit 0
-- [ ] A-008 R8: `shll uninstall hexokit-grid` (and `xk-grid`) removes only `libexec/hexokit-grid/` and `bin/{hexokit-grid,xk-grid}` without touching stable `hexokit`, `hexomux`, or `shll`, honoring `--dry-run`/`--yes`/non-TTY confirmation, while bare `shll uninstall` also removes `hexokit-grid` when present and non-canary args remain rejected
-- [ ] A-009 R9: `docs/site/standards/install-composition.md` and synced `src/cmd/shll/standards/install-composition.md` document opt-in `hexokit-grid`, and `TestStandardsEmbedMatchesCanonical` + `node --test site/build.test.mjs` pass
+- [x] A-001 R1: `src/internal/releases/hexokit_grid.go` exports `HexokitGridSpec()`, `HexokitGridInstalled(home)`, `MatchesPrereleaseTag`, `ComparePrereleaseTags`, and named constants; `v4.1.0-grid.10 > v4.1.0-grid.2` holds numerically
+- [x] A-002 R2: `LatestPrereleaseTag` resolves the highest non-draft `v*-grid.*` GitHub Prerelease on `shllai/hexokit`, `ResolveRelease` dispatches prerelease specs without altering `/releases/latest` redirect resolution for stable tools, and `VerifyAndInstall` SHA-256-verifies and atomically swaps `libexec/hexokit-grid/<ver>/`, `current`, `bin/hexokit-grid`, and `bin/xk-grid`
+- [x] A-003 R3: `hexokitGridTool` lives in `CanaryRoster` (leaving `Roster` unchanged), `xk-grid` resolves silently as a non-legacy alias to `hexokit-grid`, and `validTargets()` lists canonical `hexokit-grid` without advertising aliases
+- [x] A-004 R4: `probeHexokitGridStatus(ctx, home)` probes managed layout first (including `xk-grid` alias completeness and bounded local `--version`) before system PATH, and `runPostUpdateHook` runs `hexokit-grid update --post-swap` (with `daemon restart --if-running` fallback) isolated from stable `hexokit`
+- [x] A-005 R5: `shll install hexokit-grid` (and `xk-grid`) ensures managed `hexomux` is present and installs `hexokit-grid` (including `--dry-run` and idempotency), while bare `shll install` never installs `hexokit-grid` and non-canary positional args still fail with `installToolNamesRejected`
+- [x] A-006 R6: Bare `shll update` updates `hexokit-grid` only when installed (zero API calls when absent); `shll update hexokit-grid` upgrades across `v*-grid.*` prereleases via atomic swap + `hexokit-grid update --post-swap`, ensures `hexomux` if missing, and stays completely isolated from stable `hexokit`, `--allow-major`, `tmux` cycling, Homebrew cleanup, agent skills, and stable release-notes digests
+- [x] A-007 R7: `shll version` and `shll doctor` (text and `--json`) include `hexokit-grid` when installed (reporting version, source, and failing on broken `--version` or missing managed `bin/xk-grid`) and omit it when absent so stable-only runs remain unchanged and exit 0
+- [x] A-008 R8: `shll uninstall hexokit-grid` (and `xk-grid`) removes only `libexec/hexokit-grid/` and `bin/{hexokit-grid,xk-grid}` without touching stable `hexokit`, `hexomux`, or `shll`, honoring `--dry-run`/`--yes`/non-TTY confirmation, while bare `shll uninstall` also removes `hexokit-grid` when present and non-canary args remain rejected
+- [x] A-009 R9: `docs/site/standards/install-composition.md` and synced `src/cmd/shll/standards/install-composition.md` document opt-in `hexokit-grid`, and `TestStandardsEmbedMatchesCanonical` + `node --test site/build.test.mjs` pass
 
 ### Behavioral Correctness
 
-- [ ] A-010 R5, R6, R8: Coexistence integration test proves stable `hexokit` (`libexec/hexokit/`, `bin/{hexokit,xk,rk,run-kit}`) and canary `hexokit-grid` (`libexec/hexokit-grid/`, `bin/{hexokit-grid,xk-grid}`) install, upgrade, probe, and uninstall side-by-side with zero symlink collision or cross-daemon invocation
+- [x] A-010 R5, R6, R8: Coexistence integration test proves stable `hexokit` (`libexec/hexokit/`, `bin/{hexokit,xk,rk,run-kit}`) and canary `hexokit-grid` (`libexec/hexokit-grid/`, `bin/{hexokit-grid,xk-grid}`) install, upgrade, probe, and uninstall side-by-side with zero symlink collision or cross-daemon invocation
 
 ### Scenario Coverage
 
-- [ ] A-011 R1, R2, R5, R6, R7, R8: `./scripts/test.sh` runs all Go unit and offline integration tests in under 5 minutes with zero failures and zero live network calls
+- [x] A-011 R1, R2, R5, R6, R7, R8: `./scripts/test.sh` runs all Go unit and offline integration tests in under 5 minutes with zero failures and zero live network calls
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R2: Checksum mismatch, missing `checksums.txt` entry, empty prerelease list, draft-only grid release, or non-200 GitHub API response fails closed with `ErrReleaseUnavailable` / `ErrChecksumMismatch` / `ErrMissingDigest` and leaves existing `libexec/hexokit-grid/` and `bin/` untouched
-- [ ] A-013 R7: `shll doctor` reports `FAIL` (exit 1) when managed `hexokit-grid` has a missing `bin/xk-grid` symlink or a failing/unreportable `hexokit-grid --version`
-- [ ] A-014 R5, R8: Non-canary positional arguments on `shll install` and `shll uninstall` (including mixed `hexokit-grid hop`) fail fast with exit 1 and zero side effects
+- [x] A-012 R2: Checksum mismatch, missing `checksums.txt` entry, empty prerelease list, draft-only grid release, or non-200 GitHub API response fails closed with `ErrReleaseUnavailable` / `ErrChecksumMismatch` / `ErrMissingDigest` and leaves existing `libexec/hexokit-grid/` and `bin/` untouched
+- [x] A-013 R7: `shll doctor` reports `FAIL` (exit 1) when managed `hexokit-grid` has a missing `bin/xk-grid` symlink or a failing/unreportable `hexokit-grid --version`
+- [x] A-014 R5, R8: Non-canary positional arguments on `shll install` and `shll uninstall` (including mixed `hexokit-grid hop`) fail fast with exit 1 and zero side effects
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code mirrors `hexomux.go`, `direct.go`, and existing command seams (`runInstall`, `runUpdateWithOptions`, `runVersion`, `runDoctor`, `runUninstall`) with named constants and no magic strings
-- [ ] A-016 No unnecessary duplication: Reuses `releases.AtomicSwap`, `releases.ExtractTarGz`, `releases.VerifyAndInstall`, `releases.RemoveManagedTool`, `probeVersionByName`, and `normalizeVersion`
-- [ ] A-017 Subprocess & HTTP isolation: All subprocess calls route through `internal/proc` (no direct `os/exec` in command code) and all `net/http` usage stays inside `src/internal/releases/` (`TestCmdShllNoNetHTTP` passes)
-- [ ] A-018 Roster & skill guards: `TestRosterOrder`, `TestRosterBrewManagedShape`, and `TestAgentSetup_DescriptionWithinAgentSkillsCap` continue to pass unchanged
+- [x] A-015 Pattern consistency: New code mirrors `hexomux.go`, `direct.go`, and existing command seams (`runInstall`, `runUpdateWithOptions`, `runVersion`, `runDoctor`, `runUninstall`) with named constants and no magic strings
+- [x] A-016 No unnecessary duplication: Reuses `releases.AtomicSwap`, `releases.ExtractTarGz`, `releases.VerifyAndInstall`, `releases.RemoveManagedTool`, `probeVersionByName`, and `normalizeVersion`
+- [x] A-017 Subprocess & HTTP isolation: All subprocess calls route through `internal/proc` (no direct `os/exec` in command code) and all `net/http` usage stays inside `src/internal/releases/` (`TestCmdShllNoNetHTTP` passes)
+- [x] A-018 Roster & skill guards: `TestRosterOrder`, `TestRosterBrewManagedShape`, and `TestAgentSetup_DescriptionWithinAgentSkillsCap` continue to pass unchanged
 
 ### Security
 
-- [ ] A-019 R2: Fail-closed SHA-256 verification precedes extraction and swap; optional `GITHUB_TOKEN`/`GH_TOKEN` header is never logged or echoed; subprocesses use explicit argument slices with bounded contexts via `internal/proc`
+- [x] A-019 R2: Fail-closed SHA-256 verification precedes extraction and swap; optional `GITHUB_TOKEN`/`GH_TOKEN` header is never logged or echoed; subprocesses use explicit argument slices with bounded contexts via `internal/proc`
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/cmd/shll/direct.go:173` (`probeHexomuxVersion`) — now a 1-line forwarding wrapper to `probeNormalizedBinaryVersion` with only 3 internal callers (`direct.go:144`, `direct.go:159`, `check_updates.go:415`)
+- `src/internal/releases/releases.go:732` (`getBytesWithRetry`) — now a 1-line forwarding wrapper to `getBytesWithHeadersRetry(..., nil)` with a single internal caller (`releases.go:612`)
 
 ## Assumptions
 
