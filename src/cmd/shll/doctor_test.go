@@ -150,7 +150,7 @@ func installCellarPaths(t *testing.T) {
 	}
 }
 
-func installDoctorPathsFake(t *testing.T, tmuxPath, hexomuxPath string) {
+func installDoctorPathsFake(t *testing.T, tmuxPath, gmuxPath, gridPath string) {
 	t.Helper()
 	prev := proc.Path
 	t.Cleanup(func() { proc.Path = prev })
@@ -158,8 +158,10 @@ func installDoctorPathsFake(t *testing.T, tmuxPath, hexomuxPath string) {
 		switch name {
 		case "tmux":
 			return tmuxPath
-		case releases.HexomuxBinaryName:
-			return hexomuxPath
+		case releases.GmuxBinaryName:
+			return gmuxPath
+		case releases.GridBinaryName:
+			return gridPath
 		default:
 			return ""
 		}
@@ -171,7 +173,7 @@ func installDoctorPathsFake(t *testing.T, tmuxPath, hexomuxPath string) {
 // dir (suitable for ZDOTDIR).
 func writeWiredRC(t *testing.T) string {
 	t.Helper()
-	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "shll-home"), 0o755); err != nil {
 		t.Fatalf("mkdir shll-home: %v", err)
@@ -191,7 +193,7 @@ func writeWiredRC(t *testing.T) string {
 // writeUnwiredRC creates a .zshrc with no shll block and returns its dir.
 func writeUnwiredRC(t *testing.T) string {
 	t.Helper()
-	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte("export FOO=bar\n"), 0o644); err != nil {
 		t.Fatalf("write rc: %v", err)
@@ -203,7 +205,7 @@ func writeUnwiredRC(t *testing.T) string {
 // close sentinel (locateBlock reports partial) and returns its dir.
 func writeCorruptRC(t *testing.T) string {
 	t.Helper()
-	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
 	dir := t.TempDir()
 	corrupt := "export FOO=bar\n" + openSentinel + "\neval \"$(shll shell-init zsh)\"\n" // open, no close
 	if err := os.WriteFile(filepath.Join(dir, ".zshrc"), []byte(corrupt), 0o644); err != nil {
@@ -392,7 +394,7 @@ func TestDoctor_MissingDominatesWiring(t *testing.T) {
 // --- unresolvable $SHELL degradation ------------------------------------------
 
 func TestDoctor_UnresolvableShellDegradesToWarn(t *testing.T) {
-	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
+	installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
 	installFakeRunner(t, doctorFake(nil)) // all installed + runnable
 	// $SHELL is unsupported → wiring cannot resolve. Binary checks still run.
 	dir := t.TempDir()
@@ -446,9 +448,9 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 	if err := json.Unmarshal(raw, &results); err != nil {
 		t.Fatalf("JSON unmarshal err = %v\noutput:\n%s", err, raw)
 	}
-	// One shll-first object plus one per roster tool plus tmux plus hexomux.
+	// One shll-first object plus one per roster tool plus tmux plus gmux.
 	if len(results) != len(Roster)+3 {
-		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux + hexomux)", len(results), len(Roster)+3)
+		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux + gmux)", len(results), len(Roster)+3)
 	}
 	// shll-first object, then roster order preserved (offset by 1).
 	if results[0].Tool != shllSelf.Name {
@@ -1223,7 +1225,7 @@ func TestDoctor_PreMigrationEvalOnlyBlockWarnsNotWired(t *testing.T) {
 				t.Fatalf("expected outdatedWiring=true for %s, got %+v", tc.name, fact)
 			}
 
-			installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/hexomux")
+			installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
 			installFakeRunner(t, doctorFake(nil))
 			var stdout, stderr bytes.Buffer
 			if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
@@ -1236,18 +1238,19 @@ func TestDoctor_PreMigrationEvalOnlyBlockWarnsNotWired(t *testing.T) {
 	}
 }
 
-func TestDoctor_HexomuxRow(t *testing.T) {
-	t.Run("managed hexomux OK in text and JSON", func(t *testing.T) {
+func TestDoctor_GmuxRow(t *testing.T) {
+	t.Run("managed gmux OK in text and JSON", func(t *testing.T) {
 		dir := writeWiredRC(t)
 		home := filepath.Join(dir, "shll-home")
-		seedManagedHexomux(t, home, "0.1.3")
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		seedManagedGmux(t, home, "0.1.4")
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
+		installDoctorPathsFake(t, "/usr/bin/tmux", managedBin, "/usr/local/bin/grid")
 
 		base := doctorFake(nil)
 		inner := base.respond
 		base.respond = func(req proc.Request) proc.Result {
 			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
 			}
 			return inner(req)
 		}
@@ -1261,12 +1264,12 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		if len(results) != len(Roster)+3 || results[len(results)-1].Tool != releases.HexomuxBinaryName {
-			t.Fatalf("expected hexomux as last of %d rows, got %+v", len(Roster)+3, results)
+		if len(results) != len(Roster)+3 || results[len(results)-1].Tool != releases.GmuxBinaryName {
+			t.Fatalf("expected gmux as last of %d rows, got %+v", len(Roster)+3, results)
 		}
-		hm := resultByTool(results)[releases.HexomuxBinaryName]
-		if hm.Status != markerOK || hm.Version != "v0.1.3" || hm.Source != releases.HexomuxSourceManaged || !hm.OnPath || !hm.VersionOK {
-			t.Errorf("hexomux json = %+v, want OK / v0.1.3 / shll-managed", hm)
+		gm := resultByTool(results)[releases.GmuxBinaryName]
+		if gm.Status != markerOK || gm.Version != "v0.1.4" || gm.Source != releases.GmuxSourceManaged || !gm.OnPath || !gm.VersionOK {
+			t.Errorf("gmux json = %+v, want OK / v0.1.4 / shll-managed", gm)
 		}
 
 		stdout.Reset()
@@ -1274,18 +1277,49 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 		if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
 			t.Fatalf("runDoctor text err = %v", err)
 		}
-		if !lineHas(stdout.String(), "hexomux", "v0.1.3") || !lineHas(stdout.String(), "hexomux", releases.HexomuxSourceManaged) {
-			t.Errorf("expected hexomux OK v0.1.3 shll-managed in text:\n%s", stdout.String())
+		if !lineHas(stdout.String(), "gmux", "v0.1.4") || !lineHas(stdout.String(), "gmux", releases.GmuxSourceManaged) {
+			t.Errorf("expected gmux OK v0.1.4 shll-managed in text:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("system hexomux OK in text and JSON", func(t *testing.T) {
+	t.Run("managed gmux shadowed on PATH reports WARN (collision)", func(t *testing.T) {
+		dir := writeWiredRC(t)
+		home := filepath.Join(dir, "shll-home")
+		seedManagedGmux(t, home, "0.1.4")
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
+		installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
+
+		base := doctorFake(nil)
+		inner := base.respond
+		base.respond = func(req proc.Request) proc.Result {
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
+			}
+			return inner(req)
+		}
+		installFakeRunner(t, base)
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
+			t.Fatalf("runDoctor json err = %v (WARN must exit 0)", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		gm := resultByTool(results)[releases.GmuxBinaryName]
+		if gm.Status != markerWarn || !strings.Contains(gm.Suggestion, "/usr/local/bin/gmux") {
+			t.Errorf("shadowed gmux json = %+v, want WARN naming /usr/local/bin/gmux", gm)
+		}
+	})
+
+	t.Run("system gmux OK in text and JSON", func(t *testing.T) {
 		dir := writeWiredRC(t)
 		base := doctorFake(nil)
 		inner := base.respond
 		base.respond = func(req proc.Request) proc.Result {
-			if req.Name == "/usr/local/bin/hexomux" && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.0\n")}
+			if req.Name == "/usr/local/bin/gmux" && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("gmux version v0.1.3\n")}
 			}
 			return inner(req)
 		}
@@ -1299,15 +1333,15 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		hm := resultByTool(results)[releases.HexomuxBinaryName]
-		if hm.Status != markerOK || hm.Version != "v0.1.0" || hm.Source != releases.HexomuxSourceSystem || !hm.OnPath || !hm.VersionOK {
-			t.Errorf("hexomux json = %+v, want OK / v0.1.0 / system", hm)
+		gm := resultByTool(results)[releases.GmuxBinaryName]
+		if gm.Status != markerOK || gm.Version != "v0.1.3" || gm.Source != releases.GmuxSourceSystem || !gm.OnPath || !gm.VersionOK {
+			t.Errorf("gmux json = %+v, want OK / v0.1.3 / system", gm)
 		}
 	})
 
-	t.Run("missing hexomux FAILs", func(t *testing.T) {
+	t.Run("missing gmux FAILs", func(t *testing.T) {
 		dir := writeWiredRC(t)
-		installDoctorPathsFake(t, "/usr/bin/tmux", "")
+		installDoctorPathsFake(t, "/usr/bin/tmux", "", "/usr/local/bin/grid")
 		installFakeRunner(t, doctorFake(nil))
 
 		var stdout, stderr bytes.Buffer
@@ -1315,15 +1349,15 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 		if !errors.Is(err, errSilent) {
 			t.Fatalf("err = %v, want errSilent", err)
 		}
-		if !lineHas(stdout.String(), "hexomux", markerFail) || !lineHas(stdout.String(), "hexomux", suggestMissing) {
-			t.Errorf("expected hexomux FAIL with install suggestion:\n%s", stdout.String())
+		if !lineHas(stdout.String(), "gmux", markerFail) || !lineHas(stdout.String(), "gmux", suggestMissing) {
+			t.Errorf("expected gmux FAIL with install suggestion:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("unreportable hexomux --version FAILs", func(t *testing.T) {
+	t.Run("unreportable gmux --version FAILs", func(t *testing.T) {
 		for _, state := range []doctorVersionState{dvUnreportable, dvEmpty} {
 			dir := writeWiredRC(t)
-			installFakeRunner(t, doctorFake(map[string]doctorVersionState{"/usr/local/bin/hexomux": state}))
+			installFakeRunner(t, doctorFake(map[string]doctorVersionState{"/usr/local/bin/gmux": state}))
 
 			var stdout, stderr bytes.Buffer
 			err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
@@ -1334,27 +1368,28 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 				t.Fatal(err)
 			}
-			hm := resultByTool(results)[releases.HexomuxBinaryName]
-			if hm.Status != markerFail || !hm.OnPath || hm.VersionOK || hm.Suggestion != suggestHexomuxUnreportable {
-				t.Errorf("state %d: hexomux json = %+v", state, hm)
+			gm := resultByTool(results)[releases.GmuxBinaryName]
+			if gm.Status != markerFail || !gm.OnPath || gm.VersionOK || gm.Suggestion != suggestGmuxUnreportable {
+				t.Errorf("state %d: gmux json = %+v", state, gm)
 			}
 		}
 	})
 
-	t.Run("missing hexomuxd companion FAILs", func(t *testing.T) {
+	t.Run("missing gmuxd companion FAILs", func(t *testing.T) {
 		dir := writeWiredRC(t)
 		home := filepath.Join(dir, "shll-home")
-		seedManagedHexomux(t, home, "0.1.3")
-		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexomuxDaemonName)); err != nil {
+		seedManagedGmux(t, home, "0.1.4")
+		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.GmuxDaemonName)); err != nil {
 			t.Fatal(err)
 		}
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
+		installDoctorPathsFake(t, "/usr/bin/tmux", managedBin, "/usr/local/bin/grid")
 
 		base := doctorFake(nil)
 		inner := base.respond
 		base.respond = func(req proc.Request) proc.Result {
 			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexomux version v0.1.3\n")}
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
 			}
 			return inner(req)
 		}
@@ -1369,49 +1404,46 @@ func TestDoctor_HexomuxRow(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		hm := resultByTool(results)[releases.HexomuxBinaryName]
-		if hm.Status != markerFail || !hm.OnPath || !hm.VersionOK || hm.Version != "v0.1.3" || hm.Suggestion != suggestHexomuxDaemonMissing {
-			t.Errorf("missing hexomuxd json = %+v", hm)
+		gm := resultByTool(results)[releases.GmuxBinaryName]
+		if gm.Status != markerFail || !gm.OnPath || !gm.VersionOK || gm.Version != "v0.1.4" || gm.Suggestion != suggestGmuxDaemonMissing {
+			t.Errorf("missing gmuxd json = %+v", gm)
 		}
 	})
 }
 
-func TestDoctor_HexokitGridRow(t *testing.T) {
-	seedGrid := func(t *testing.T, home, ver string) {
-		t.Helper()
-		seedDirectInstall(t, home, releases.HexokitGridBinaryName, ver, map[string]string{
-			releases.HexokitGridBinaryName: "grid-" + ver,
-		}, releases.HexokitGridSpec().Symlinks)
-	}
-
-	t.Run("omitted when absent", func(t *testing.T) {
+func TestDoctor_GridRow(t *testing.T) {
+	t.Run("missing grid FAILs with exit 1", func(t *testing.T) {
 		dir := writeWiredRC(t)
+		installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "")
 		installFakeRunner(t, doctorFake(nil))
 
 		var stdout, stderr bytes.Buffer
-		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
-			t.Fatalf("runDoctor err = %v", err)
+		err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("err = %v, want errSilent", err)
 		}
 		var results []doctorResult
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := resultByTool(results)[releases.HexokitGridBinaryName]; ok {
-			t.Fatalf("hexokit-grid must be omitted when absent")
+		gr := resultByTool(results)[releases.GridBinaryName]
+		if gr.Status != markerFail || gr.Suggestion != suggestMissing {
+			t.Fatalf("missing grid json = %+v, want FAIL with suggestMissing", gr)
 		}
 	})
 
-	t.Run("managed hexokit-grid OK in text and JSON", func(t *testing.T) {
+	t.Run("managed grid OK in text and JSON", func(t *testing.T) {
 		dir := writeWiredRC(t)
 		home := filepath.Join(dir, "shll-home")
-		seedGrid(t, home, "4.1.0-grid.10")
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+		seedManagedGrid(t, home, "0.1.0")
+		managedBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", managedBin)
 
 		base := doctorFake(nil)
 		inner := base.respond
 		base.respond = func(req proc.Request) proc.Result {
 			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.10\n")}
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
 			}
 			return inner(req)
 		}
@@ -1425,46 +1457,33 @@ func TestDoctor_HexokitGridRow(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		if len(results) != len(Roster)+4 || results[len(results)-1].Tool != releases.HexokitGridBinaryName {
-			t.Fatalf("expected hexokit-grid as last of %d rows, got %+v", len(Roster)+4, results)
-		}
-		gr := resultByTool(results)[releases.HexokitGridBinaryName]
-		if gr.Status != markerOK || gr.Version != "v4.1.0-grid.10" || gr.Source != releases.HexokitGridSourceManaged || !gr.OnPath || !gr.VersionOK || gr.ShellInit {
-			t.Errorf("hexokit-grid json = %+v", gr)
+		gr := resultByTool(results)[releases.GridBinaryName]
+		if gr.Status != markerOK || gr.Version != "v0.1.0" || gr.Source != releases.GridSourceManaged || !gr.OnPath || !gr.VersionOK || gr.ShellInit {
+			t.Errorf("grid json = %+v", gr)
 		}
 
 		stdout.Reset()
 		if err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr); err != nil {
 			t.Fatalf("runDoctor text err = %v", err)
 		}
-		if !lineHas(stdout.String(), releases.HexokitGridBinaryName, "v4.1.0-grid.10") ||
-			!lineHas(stdout.String(), releases.HexokitGridBinaryName, releases.HexokitGridSourceManaged) {
-			t.Errorf("expected hexokit-grid OK in text:\n%s", stdout.String())
+		if !lineHas(stdout.String(), releases.GridBinaryName, "v0.1.0") ||
+			!lineHas(stdout.String(), releases.GridBinaryName, releases.GridSourceManaged) {
+			t.Errorf("expected grid OK in text:\n%s", stdout.String())
 		}
 	})
 
-	t.Run("system hexokit-grid OK in text and JSON", func(t *testing.T) {
+	t.Run("managed grid shadowed on PATH reports WARN (collision)", func(t *testing.T) {
 		dir := writeWiredRC(t)
-		prevPath := proc.Path
-		t.Cleanup(func() { proc.Path = prevPath })
-		proc.Path = func(name string) string {
-			switch name {
-			case "tmux":
-				return "/usr/bin/tmux"
-			case releases.HexomuxBinaryName:
-				return "/usr/local/bin/hexomux"
-			case releases.HexokitGridBinaryName:
-				return "/usr/local/bin/hexokit-grid"
-			default:
-				return ""
-			}
-		}
+		home := filepath.Join(dir, "shll-home")
+		seedManagedGrid(t, home, "0.1.0")
+		managedBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", "/usr/local/bin/grid")
 
 		base := doctorFake(nil)
 		inner := base.respond
 		base.respond = func(req proc.Request) proc.Result {
-			if req.Name == "/usr/local/bin/hexokit-grid" && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
+			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
 			}
 			return inner(req)
 		}
@@ -1472,24 +1491,25 @@ func TestDoctor_HexokitGridRow(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		if err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr); err != nil {
-			t.Fatalf("runDoctor --json err = %v", err)
+			t.Fatalf("runDoctor --json err = %v (WARN must exit 0)", err)
 		}
 		var results []doctorResult
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		gr := resultByTool(results)[releases.HexokitGridBinaryName]
-		if gr.Status != markerOK || gr.Version != "v4.1.0-grid.3" || gr.Source != releases.HexokitGridSourceSystem || !gr.OnPath || !gr.VersionOK {
-			t.Errorf("system hexokit-grid json = %+v", gr)
+		gr := resultByTool(results)[releases.GridBinaryName]
+		if gr.Status != markerWarn || !strings.Contains(gr.Suggestion, "/usr/local/bin/grid") {
+			t.Errorf("shadowed grid json = %+v, want WARN naming /usr/local/bin/grid", gr)
 		}
 	})
 
-	t.Run("unreportable hexokit-grid --version FAILs with exit 1", func(t *testing.T) {
+	t.Run("unreportable grid --version FAILs with exit 1", func(t *testing.T) {
 		for _, state := range []doctorVersionState{dvUnreportable, dvEmpty} {
 			dir := writeWiredRC(t)
 			home := filepath.Join(dir, "shll-home")
-			seedGrid(t, home, "4.1.0-grid.3")
-			managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
+			seedManagedGrid(t, home, "0.1.0")
+			managedBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+			installDoctorPathsFake(t, "/usr/bin/tmux", "/usr/local/bin/gmux", managedBin)
 			installFakeRunner(t, doctorFake(map[string]doctorVersionState{managedBin: state}))
 
 			var stdout, stderr bytes.Buffer
@@ -1501,30 +1521,22 @@ func TestDoctor_HexokitGridRow(t *testing.T) {
 			if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 				t.Fatal(err)
 			}
-			gr := resultByTool(results)[releases.HexokitGridBinaryName]
-			if gr.Status != markerFail || !gr.OnPath || gr.VersionOK || gr.Suggestion != suggestHexokitGridUnreportable {
-				t.Errorf("state %d: hexokit-grid json = %+v", state, gr)
+			gr := resultByTool(results)[releases.GridBinaryName]
+			if gr.Status != markerFail || !gr.OnPath || gr.VersionOK || gr.Suggestion != suggestGridUnreportable {
+				t.Errorf("state %d: grid json = %+v", state, gr)
 			}
 		}
 	})
 
-	t.Run("missing bin/xk-grid alias symlink FAILs with exit 1", func(t *testing.T) {
+	t.Run("broken or colliding bin/grid symlink FAILs with exit 1", func(t *testing.T) {
 		dir := writeWiredRC(t)
 		home := filepath.Join(dir, "shll-home")
-		seedGrid(t, home, "4.1.0-grid.3")
-		if err := os.Remove(filepath.Join(releases.BinDir(home), releases.HexokitGridAliasName)); err != nil {
+		seedManagedGrid(t, home, "0.1.0")
+		_ = os.Remove(filepath.Join(releases.BinDir(home), releases.GridBinaryName))
+		if err := os.WriteFile(filepath.Join(releases.BinDir(home), releases.GridBinaryName), []byte("foreign"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
-		base := doctorFake(nil)
-		inner := base.respond
-		base.respond = func(req proc.Request) proc.Result {
-			if req.Name == managedBin && len(req.Args) == 1 && req.Args[0] == "--version" {
-				return proc.Result{Stdout: []byte("hexokit-grid version v4.1.0-grid.3\n")}
-			}
-			return inner(req)
-		}
-		installFakeRunner(t, base)
+		installFakeRunner(t, doctorFake(nil))
 
 		var stdout, stderr bytes.Buffer
 		err := runDoctor(context.Background(), true, rcEnv(dir), &stdout, &stderr)
@@ -1535,9 +1547,9 @@ func TestDoctor_HexokitGridRow(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		gr := resultByTool(results)[releases.HexokitGridBinaryName]
-		if gr.Status != markerFail || !gr.OnPath || !gr.VersionOK || gr.Version != "v4.1.0-grid.3" || gr.Suggestion != suggestHexokitGridAliasMissing {
-			t.Errorf("missing xk-grid json = %+v", gr)
+		gr := resultByTool(results)[releases.GridBinaryName]
+		if gr.Status != markerFail || gr.Suggestion != suggestGridLinkBroken {
+			t.Errorf("colliding bin/grid json = %+v, want FAIL with suggestGridLinkBroken", gr)
 		}
 	})
 }

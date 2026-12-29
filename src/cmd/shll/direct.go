@@ -118,59 +118,84 @@ func probeTmuxBinaryVersion(ctx context.Context, binPath, fallbackVer string) (v
 	return releases.TmuxVersionMeetsFloor(releases.TmuxBinaryName + " " + fallbackVer)
 }
 
-// hexomuxStatus captures the detected hexomux installation (managed or system PATH).
-type hexomuxStatus struct {
-	Installed      bool   // true when hexomux is found (managed or system PATH)
-	Managed        bool   // true when managed libexec/hexomux/current has hexomux + hexomuxd and both bin/ symlinks and VersionOK
-	DaemonPresent  bool   // true when hexomuxd is present alongside managed hexomux
-	VersionOK      bool   // true when `hexomux --version` exited 0 and normalized to non-empty version
-	Version        string // normalized `hexomux --version` output (e.g. "v0.1.3")
-	ManagedVersion string // version dir name from libexec/hexomux/current when managed layout exists
-	Source         string // releases.HexomuxSourceManaged | releases.HexomuxSourceSystem | ""
-	BinPath        string
+// gmuxStatus captures the detected gmux installation (managed or system PATH).
+type gmuxStatus struct {
+	Installed        bool   // true when gmux is found (managed or system PATH)
+	Managed          bool   // true when managed libexec/gmux/current has gmux + gmuxd, both bin/ symlinks match, and VersionOK
+	DaemonPresent    bool   // true when gmuxd binary and matching bin/gmuxd symlink are present alongside managed gmux
+	VersionOK        bool   // true when `gmux --version` exited 0 and normalized to non-empty version
+	Version          string // normalized `gmux --version` output (e.g. "v0.1.4")
+	ManagedVersion   string // version dir name from libexec/gmux/current when managed layout exists
+	Source           string // releases.GmuxSourceManaged | releases.GmuxSourceSystem | ""
+	BinPath          string
+	ShadowedBy       string // non-empty when managed gmux exists but another gmux precedes shll/bin on PATH
+	DaemonShadowedBy string // non-empty when managed gmuxd exists but another gmuxd precedes shll/bin on PATH
 }
 
-// probeHexomuxStatus inspects shll-managed hexomux (under home) first and falls
-// back to non-managed PATH hexomux when no managed hexomux binary is present.
-func probeHexomuxStatus(ctx context.Context, home string) hexomuxStatus {
+// probeGmuxStatus inspects shll-managed gmux (under home) first and falls back
+// to non-managed PATH gmux when no managed gmux binary is present.
+func probeGmuxStatus(ctx context.Context, home string) gmuxStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	if managedVer, ok := releases.InstalledVersion(home, releases.HexomuxBinaryName, releases.HexomuxBinaryName); ok {
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexomuxBinaryName)
-		if info, err := os.Stat(managedBin); err == nil && info.Mode().IsRegular() {
-			_, daemonOK := releases.HexomuxInstalled(home)
-			ver, verOK := probeHexomuxVersion(ctx, managedBin)
-			return hexomuxStatus{
-				Installed:      true,
-				Managed:        daemonOK && verOK,
-				DaemonPresent:  daemonOK,
-				VersionOK:      verOK,
-				Version:        ver,
-				ManagedVersion: managedVer,
-				Source:         releases.HexomuxSourceManaged,
-				BinPath:        managedBin,
+	if managedVer, ok := releases.InstalledVersion(home, releases.GmuxBinaryName, releases.GmuxBinaryName); ok {
+		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
+		libBin := filepath.Join(releases.ToolLibexecDir(home, releases.GmuxBinaryName), managedVer, releases.GmuxBinaryName)
+		binInfo, binErr := os.Stat(managedBin)
+		libInfo, libErr := os.Stat(libBin)
+		if binErr == nil && binInfo.Mode().IsRegular() && libErr == nil && os.SameFile(libInfo, binInfo) {
+			_, daemonOK := releases.GmuxInstalled(home)
+			ver, verOK := probeGmuxVersion(ctx, managedBin)
+			shadow := ""
+			if p := proc.Path(releases.GmuxBinaryName); p != "" && !isUnderDir(p, home) {
+				shadow = p
 			}
+			daemonShadow := ""
+			if p := proc.Path(releases.GmuxDaemonName); p != "" && !isUnderDir(p, home) {
+				daemonShadow = p
+			}
+			return gmuxStatus{
+				Installed:        true,
+				Managed:          daemonOK && verOK,
+				DaemonPresent:    daemonOK,
+				VersionOK:        verOK,
+				Version:          ver,
+				ManagedVersion:   managedVer,
+				Source:           releases.GmuxSourceManaged,
+				BinPath:          managedBin,
+				ShadowedBy:       shadow,
+				DaemonShadowedBy: daemonShadow,
+			}
+		}
+		// Managed libexec exists, but bin/gmux is missing or colliding with a foreign file.
+		return gmuxStatus{
+			Installed:      true,
+			Managed:        false,
+			DaemonPresent:  false,
+			VersionOK:      false,
+			ManagedVersion: managedVer,
+			Source:         releases.GmuxSourceManaged,
+			BinPath:        managedBin,
 		}
 	}
 
-	if sysPath := proc.Path(releases.HexomuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
-		ver, verOK := probeHexomuxVersion(ctx, sysPath)
-		return hexomuxStatus{
+	if sysPath := proc.Path(releases.GmuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		ver, verOK := probeGmuxVersion(ctx, sysPath)
+		return gmuxStatus{
 			Installed: true,
 			Managed:   false,
 			VersionOK: verOK,
 			Version:   ver,
-			Source:    releases.HexomuxSourceSystem,
+			Source:    releases.GmuxSourceSystem,
 			BinPath:   sysPath,
 		}
 	}
 
-	return hexomuxStatus{}
+	return gmuxStatus{}
 }
 
-func probeHexomuxVersion(ctx context.Context, binPath string) (string, bool) {
+func probeGmuxVersion(ctx context.Context, binPath string) (string, bool) {
 	return probeNormalizedBinaryVersion(ctx, binPath)
 }
 
@@ -186,60 +211,73 @@ func probeNormalizedBinaryVersion(ctx context.Context, binPath string) (string, 
 	return ver, true
 }
 
-// hexokitGridStatus captures the detected hexokit-grid canary installation
-// (managed under SHLL_HOME or system PATH).
-type hexokitGridStatus struct {
-	Installed      bool   // true when hexokit-grid is found (managed or system PATH)
-	Managed        bool   // true when managed libexec/hexokit-grid/current, bin/{hexokit-grid,xk-grid}, and VersionOK hold
-	AliasPresent   bool   // true when bin/xk-grid symlink resolves alongside bin/hexokit-grid
-	VersionOK      bool   // true when `--version` exited 0 and normalized to non-empty version
-	Version        string // normalized `--version` output (e.g. "v4.1.0-grid.3")
-	ManagedVersion string // version dir name from libexec/hexokit-grid/current when managed layout exists
-	Source         string // releases.HexokitGridSourceManaged | releases.HexokitGridSourceSystem | ""
+// gridStatus captures the detected stable Grid installation (managed under
+// SHLL_HOME or system PATH).
+type gridStatus struct {
+	Installed      bool   // true when grid is found (managed or system PATH)
+	Managed        bool   // true when managed libexec/grid/current, matching bin/grid symlink, and VersionOK hold
+	LinkValid      bool   // true when bin/grid resolves to libexec/grid/<ver>/grid
+	VersionOK      bool   // true when `grid --version` exited 0 and normalized to non-empty version
+	Version        string // normalized `grid --version` output (e.g. "v0.1.0")
+	ManagedVersion string // version dir name from libexec/grid/current when managed layout exists
+	Source         string // releases.GridSourceManaged | releases.GridSourceSystem | ""
 	BinPath        string
+	ShadowedBy     string // non-empty when managed grid exists but another grid precedes shll/bin on PATH
 }
 
-// probeHexokitGridStatus inspects shll-managed hexokit-grid (under home) first
-// and falls back to non-managed PATH hexokit-grid / xk-grid when no managed
-// hexokit-grid binary is present.
-func probeHexokitGridStatus(ctx context.Context, home string) hexokitGridStatus {
+// probeGridStatus inspects shll-managed grid (under home) first and falls back
+// to non-managed PATH grid when no managed grid layout is present.
+func probeGridStatus(ctx context.Context, home string) gridStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
-	if managedVer, ok := releases.InstalledVersion(home, releases.HexokitGridBinaryName, releases.HexokitGridBinaryName); ok {
-		managedBin := filepath.Join(releases.BinDir(home), releases.HexokitGridBinaryName)
-		if info, err := os.Stat(managedBin); err == nil && info.Mode().IsRegular() {
-			_, aliasOK := releases.HexokitGridInstalled(home)
+	if managedVer, ok := releases.InstalledVersion(home, releases.GridBinaryName, releases.GridBinaryName); ok {
+		managedBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		_, linkOK := releases.GridInstalled(home)
+		if linkOK {
 			ver, verOK := probeNormalizedBinaryVersion(ctx, managedBin)
-			return hexokitGridStatus{
+			shadow := ""
+			if p := proc.Path(releases.GridBinaryName); p != "" && !isUnderDir(p, home) {
+				shadow = p
+			}
+			return gridStatus{
 				Installed:      true,
-				Managed:        aliasOK && verOK,
-				AliasPresent:   aliasOK,
+				Managed:        verOK,
+				LinkValid:      true,
 				VersionOK:      verOK,
 				Version:        ver,
 				ManagedVersion: managedVer,
-				Source:         releases.HexokitGridSourceManaged,
+				Source:         releases.GridSourceManaged,
 				BinPath:        managedBin,
+				ShadowedBy:     shadow,
 			}
+		}
+		// Managed libexec exists, but bin/grid is missing or colliding with a foreign file.
+		return gridStatus{
+			Installed:      true,
+			Managed:        false,
+			LinkValid:      false,
+			VersionOK:      false,
+			ManagedVersion: managedVer,
+			Source:         releases.GridSourceManaged,
+			BinPath:        managedBin,
 		}
 	}
 
-	for _, name := range []string{releases.HexokitGridBinaryName, releases.HexokitGridAliasName} {
-		if sysPath := proc.Path(name); sysPath != "" && !isUnderDir(sysPath, home) {
-			ver, verOK := probeNormalizedBinaryVersion(ctx, sysPath)
-			return hexokitGridStatus{
-				Installed: true,
-				Managed:   false,
-				VersionOK: verOK,
-				Version:   ver,
-				Source:    releases.HexokitGridSourceSystem,
-				BinPath:   sysPath,
-			}
+	if sysPath := proc.Path(releases.GridBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		ver, verOK := probeNormalizedBinaryVersion(ctx, sysPath)
+		return gridStatus{
+			Installed: true,
+			Managed:   false,
+			VersionOK: verOK,
+			Version:   ver,
+			Source:    releases.GridSourceSystem,
+			BinPath:   sysPath,
 		}
 	}
 
-	return hexokitGridStatus{}
+	return gridStatus{}
 }
 
 // probeTmuxFeatures queries #{hexokit_features} on binPath using an isolated
@@ -313,7 +351,7 @@ func runPostUpdateHook(ctx context.Context, home string, stdout, stderr io.Write
 	}
 
 	argv := append([]string{bin}, t.PostUpdate[1:]...)
-	if t.Name == hexokitToolName || t.Name == hexokitGridToolName {
+	if t.Name == hexokitToolName || t.Name == gridToolName {
 		helpCtx, cancel := context.WithTimeout(ctx, versionTimeout)
 		out, err := proc.Run(helpCtx, bin, "update", "--help")
 		cancel()

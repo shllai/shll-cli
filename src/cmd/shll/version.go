@@ -40,7 +40,7 @@ func newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "print versions of shll and every installed shll tool",
 		Long: `Print a column-aligned plain-text table showing the version of shll itself,
-every roster tool, and managed hexomux. Uninstalled tools show "not installed".
+every roster tool, and managed gmux. Uninstalled tools show "not installed".
 Output is plain text — no colors, no JSON — so it pastes cleanly into bug reports.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,31 +60,12 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 	for _, tool := range Roster {
 		fmt.Fprintf(w, "%s\t%s\n", tool.Name, toolVersion(ctx, tool))
 	}
-	fmt.Fprintf(w, "%s\t%s\n", releases.HexomuxBinaryName, hexomuxVersion(ctx))
-	if home, err := releases.ManagedHome(); err == nil {
-		if gridVer, ok := hexokitGridVersion(ctx, home); ok {
-			fmt.Fprintf(w, "%s\t%s\n", releases.HexokitGridBinaryName, gridVer)
-		}
-	}
+	fmt.Fprintf(w, "%s\t%s\n", releases.GmuxBinaryName, gmuxVersion(ctx))
 	return w.Flush()
 }
 
-func hexokitGridVersion(ctx context.Context, home string) (string, bool) {
-	st := probeHexokitGridStatus(ctx, home)
-	if !st.Installed {
-		return "", false
-	}
-	if st.VersionOK && st.Version != "" {
-		return st.Version, true
-	}
-	if st.ManagedVersion != "" {
-		return notInstalledLabel, true
-	}
-	return "", false
-}
-
-func hexomuxVersion(ctx context.Context) string {
-	out, err := probeVersionByName(ctx, releases.HexomuxBinaryName)
+func gmuxVersion(ctx context.Context) string {
+	out, err := probeVersionByName(ctx, releases.GmuxBinaryName)
 	if err != nil {
 		return notInstalledLabel
 	}

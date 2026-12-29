@@ -32,9 +32,9 @@ const changelogCapPerTool = 10
 // user-supplied range and brew is never consulted for it; when explicit is
 // false, the range is resolved installed → latest.
 type changelogSpec struct {
-	name     string // the arg's tool name (roster name or "shll")
+	name     string // the arg's tool name (roster name, engine name, or "shll")
 	self     bool   // shll itself was named
-	rosterIx int    // position in Roster for ordering; -1 for shll-self (sorts first)
+	tool     Tool   // resolved Roster or ManagedEngines entry (zero when self=true)
 	explicit bool   // an explicit @old..new range was given
 	old      string // explicit-range low bound (exclusive)
 	new      string // explicit-range high bound (inclusive)
@@ -157,35 +157,30 @@ func runChangelog(ctx context.Context, stdout, stderr io.Writer, args []string) 
 // gracefully skips them — only an explicitly named no-range tool errors when
 // missing).
 func defaultChangelogSpecs() []changelogSpec {
-	specs := make([]changelogSpec, 0, len(Roster)+1)
-	specs = append(specs, changelogSpec{name: shllTargetToken, self: true, rosterIx: -1})
-	for i, t := range Roster {
-		specs = append(specs, changelogSpec{name: t.Name, rosterIx: i})
+	specs := make([]changelogSpec, 0, len(Roster)+len(ManagedEngines)+1)
+	specs = append(specs, changelogSpec{name: shllTargetToken, self: true})
+	for _, t := range Roster {
+		specs = append(specs, changelogSpec{name: t.Name, tool: t})
+	}
+	for _, t := range ManagedEngines {
+		specs = append(specs, changelogSpec{name: t.Name, tool: t})
 	}
 	return specs
 }
 
 // parseChangelogSpecs parses the positional args into changelogSpecs, validating
-// tool names against the roster (plus shll) via the shared resolveTargets. It
-// returns specs in roster order (shll first when named), deduped by tool name
-// (last spec wins for a repeated name). An unknown name yields an error naming
-// all unknowns and the valid targets, matching `update`'s diagnostic.
+// tool names against the roster (plus shll and managed engines) via the shared
+// resolveTargets. It returns specs in roster order (shll first when named,
+// followed by Roster then ManagedEngines), deduped by tool name (last spec wins
+// for a repeated name). An unknown name yields an error naming all unknowns and
+// the valid targets, matching `update`'s diagnostic.
 func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 	if len(args) == 0 {
 		return nil, nil
 	}
 
-	// Split each arg into name + optional range, and collect the bare names for
-	// the shared validator (which reports all unknowns at once). A legacy alias
-	// token (e.g. `rk`) is CANONICALIZED to its Roster name here so the roster-order
-	// emit below finds it and the release fetch uses the canonical Repo — `shll
-	// changelog rk` / `run-kit@old..new` work identically to `hexokit`. The alias is
-	// resolved via the same legacyAliases map resolveTargets consults, so changelog
-	// never carries bespoke alias logic (intake: in scope because name-matching
-	// reuses the shared helper).
 	byName := make(map[string]changelogSpec)
 	names := make([]string, 0, len(args))
-	var canaryArgs []string
 	for _, a := range args {
 		name := a
 		var explicit bool
@@ -202,9 +197,6 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 		if canonical, _, ok := resolveToolAlias(name); ok {
 			name = canonical
 		}
-		if canaryHas(name) {
-			canaryArgs = append(canaryArgs, a)
-		}
 		names = append(names, name)
 		byName[name] = changelogSpec{name: name, explicit: explicit, old: old, new: new}
 	}
@@ -216,21 +208,22 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 	if _, _, _, err := resolveTargets(names); err != nil {
 		return nil, err
 	}
-	if len(canaryArgs) > 0 {
-		return nil, fmt.Errorf("canary target%s %s not supported by changelog",
-			plural(len(canaryArgs)), quoteJoin(canaryArgs))
-	}
 
-	// Emit in roster order, shll first when named.
+	// Emit in deterministic order: shll first when named, then Roster, then ManagedEngines.
 	out := make([]changelogSpec, 0, len(byName))
 	if s, ok := byName[shllTargetToken]; ok {
 		s.self = true
-		s.rosterIx = -1
 		out = append(out, s)
 	}
-	for i, t := range Roster {
+	for _, t := range Roster {
 		if s, ok := byName[t.Name]; ok {
-			s.rosterIx = i
+			s.tool = t
+			out = append(out, s)
+		}
+	}
+	for _, t := range ManagedEngines {
+		if s, ok := byName[t.Name]; ok {
+			s.tool = t
 			out = append(out, s)
 		}
 	}
@@ -353,29 +346,27 @@ func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool
 }
 
 // repoForSpec returns the GitHub repo slug for a spec (shll-self → shll-cli;
-// roster tool → its explicit Repo, e.g. rk-desktop → hexokit).
+// roster/engine tool → its explicit Repo, e.g. rk-desktop → hexokit, grid → grid, gmux → gmux).
 func repoForSpec(s changelogSpec) string {
 	if s.self {
 		return shllSelf.Repo
 	}
-	return Roster[s.rosterIx].Repo
+	return s.tool.Repo
 }
 
 // installedVersionForSpec returns the installed version for a no-range spec's
 // tool: shll-self reads its brew-formula version (symmetric with the roster
 // tools and with `shll update`'s shll-self anchor — NOT the running process's
 // ldflags shllSelfVersion(), which reports the live binary, not the on-disk
-// brew formula the changelog range should span). A roster tool resolves through
-// probeToolInstalledVersion — the brew read for a brew-managed tool, the
-// delegated Probe spec (`rk desktop status`) for a non-brew one (never a brew
-// read on a formula-less entry). "" means not installed (or the probe could not
-// report it).
+// brew formula the changelog range should span). A roster or managed engine tool
+// resolves through probeInstalledVersionAny. "" means not installed (or the probe
+// could not report it).
 func installedVersionForSpec(ctx context.Context, home string, s changelogSpec, hasLegacyTap func() bool) string {
 	if s.self {
 		_, v := probeInstalledVersionAny(ctx, home, shllSelf, hasLegacyTap)
 		return v
 	}
-	_, v := probeInstalledVersionAny(ctx, home, Roster[s.rosterIx], hasLegacyTap)
+	_, v := probeInstalledVersionAny(ctx, home, s.tool, hasLegacyTap)
 	return v
 }
 

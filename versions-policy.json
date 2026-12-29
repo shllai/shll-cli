@@ -1,6 +1,7 @@
 {
   "run-kit": { "notify": "minor", "envelope": "hexokit", "formula": "hexokit" },
   "hexokit": { "notify": "minor" },
+  "grid": { "notify": "minor" },
   "fab-kit": { "notify": "minor" },
   "shll": { "notify": "patch", "envelope": "shll-cli", "formula": "shll" },
   "tu": { "notify": "minor" },
@@ -9,5 +10,5 @@
   "hop": { "notify": "minor" },
   "gig": { "notify": "minor" },
   "tmux": { "notify": "minor" },
-  "hexomux": { "notify": "minor" }
+  "gmux": { "notify": "minor" }
 }

@@ -61,7 +61,7 @@ const (
 	checkStatusNotInManifest = "not in manifest" // released backend: name absent from the manifest
 
 	// tmuxNoneInstalled is emitted as the installed version for the managed
-	// tmux and hexomux rows when neither managed nor system binary is present
+	// tmux, gmux, and grid rows when neither managed nor system binary is present
 	// so both human output and --json consumers see it is missing and
 	// update_available is true.
 	tmuxNoneInstalled = "none"
@@ -121,26 +121,29 @@ type checkTarget struct {
 	formulaLeaf string
 	brewFormula string
 	repo        string
-	tool        Tool // the roster entry (zero for shll-self, managed tmux, and managed hexomux)
+	tool        Tool // the roster entry (zero for shll-self, managed tmux, and managed gmux)
 	isTmux      bool // true for the managed shllai/tmux target
-	isHexomux   bool // true for the managed shllai/hexomux target
+	isGmux      bool // true for the managed shllai/gmux target
+	isGrid      bool // true for the managed shllai/grid target
 }
 
 // checkUpdateRow is one target's resolution outcome. installed/latest are
 // normalized versions; "" means unresolved. inManifest and fetchFailed
 // distinguish the two backend-specific unresolved causes for human rendering.
 type checkUpdateRow struct {
-	name           string
-	formulaLeaf    string
-	installed      string // "" = not installed (or tmuxNoneInstalled for absent tmux/hexomux)
-	latest         string // "" = unresolved (not in manifest / fetch failed)
-	notify         string // released backend only: the manifest's raw notify value
-	inManifest     bool   // released backend: name present in the manifest
-	fetchFailed    bool   // per-tool releases fetch failed
-	isTmux         bool   // true for the managed shllai/tmux row
-	tmuxManaged    bool   // true when shll-managed tmux is installed under home
-	isHexomux      bool   // true for the managed shllai/hexomux row
-	hexomuxManaged bool   // true when shll-managed hexomux (+ hexomuxd) is installed under home
+	name        string
+	formulaLeaf string
+	installed   string // "" = not installed (or tmuxNoneInstalled for absent tmux/gmux/grid)
+	latest      string // "" = unresolved (not in manifest / fetch failed)
+	notify      string // released backend only: the manifest's raw notify value
+	inManifest  bool   // released backend: name present in the manifest
+	fetchFailed bool   // per-tool releases fetch failed
+	isTmux      bool   // true for the managed shllai/tmux row
+	tmuxManaged bool   // true when shll-managed tmux is installed under home
+	isGmux      bool   // true for the managed shllai/gmux row
+	gmuxManaged bool   // true when shll-managed gmux (+ gmuxd) is installed under home
+	isGrid      bool   // true for the managed shllai/grid row
+	gridManaged bool   // true when shll-managed grid is installed under home
 }
 
 func newCheckUpdatesCmd() *cobra.Command {
@@ -240,7 +243,7 @@ func checkUpdateTargets() []checkTarget {
 		repo:        shllSelf.Repo,
 	})
 	for _, t := range Roster {
-		tgt := checkTarget{name: t.Name, repo: t.Repo, tool: t}
+		tgt := checkTarget{name: t.Name, repo: t.Repo, tool: t, isGrid: t.Name == gridToolName}
 		if t.brewManaged() {
 			tgt.formulaLeaf = strings.TrimPrefix(t.Formula, formulaPrefix)
 			tgt.brewFormula = t.Formula
@@ -258,10 +261,10 @@ func checkUpdateTargets() []checkTarget {
 		isTmux:      true,
 	})
 	targets = append(targets, checkTarget{
-		name:        releases.HexomuxBinaryName,
-		formulaLeaf: releases.HexomuxBinaryName,
-		repo:        releases.HexomuxRepo,
-		isHexomux:   true,
+		name:        releases.GmuxBinaryName,
+		formulaLeaf: releases.GmuxBinaryName,
+		repo:        releases.GmuxRepo,
+		isGmux:      true,
 	})
 	return targets
 }
@@ -291,8 +294,11 @@ func resolveOneTarget(ctx context.Context, home string, tgt checkTarget, source 
 	if tgt.isTmux {
 		return resolveTmuxTarget(ctx, home, tgt, source, manifest)
 	}
-	if tgt.isHexomux {
-		return resolveHexomuxTarget(ctx, home, tgt, source, manifest)
+	if tgt.isGmux {
+		return resolveGmuxTarget(ctx, home, tgt, source, manifest)
+	}
+	if tgt.isGrid {
+		return resolveGridTarget(ctx, home, tgt, source, manifest)
 	}
 	row := checkUpdateRow{name: tgt.name, formulaLeaf: tgt.formulaLeaf}
 	if tgt.name == shllSelf.Name {
@@ -391,28 +397,56 @@ func normalizeTmuxTag(raw string) string {
 	return strings.TrimPrefix(strings.TrimSpace(raw), "v")
 }
 
-// resolveHexomuxTarget resolves the managed shllai/hexomux check-updates row.
-// Managed hexomux (+ hexomuxd) takes precedence; when absent, reports system
-// `hexomux --version` or "none" with hexomuxManaged=false so update_available is true.
-func resolveHexomuxTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
+// resolveGmuxTarget resolves the managed shllai/gmux check-updates row.
+// Managed gmux (+ gmuxd) takes precedence; when absent, reports system
+// `gmux --version` or "none" with gmuxManaged=false so update_available is true.
+func resolveGmuxTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
 	row := checkUpdateRow{
 		name:        tgt.name,
 		formulaLeaf: tgt.formulaLeaf,
-		isHexomux:   true,
+		isGmux:      true,
 	}
-	row.installed, row.hexomuxManaged = probeHexomuxCheckInstalled(ctx, home)
+	row.installed, row.gmuxManaged = probeGmuxCheckInstalled(ctx, home)
 	resolveDirectEngineLatest(ctx, &row, tgt, source, manifest, changelog.NormalizeVer)
 	return row
 }
 
-func probeHexomuxCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
+func probeGmuxCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
 	if home != "" {
-		if managedVer, ok := releases.HexomuxInstalled(home); ok {
+		if managedVer, ok := releases.GmuxInstalled(home); ok {
 			return changelog.NormalizeVer(managedVer), true
 		}
 	}
-	if sysPath := proc.Path(releases.HexomuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
-		if ver, ok := probeHexomuxVersion(ctx, sysPath); ok {
+	if sysPath := proc.Path(releases.GmuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		if ver, ok := probeGmuxVersion(ctx, sysPath); ok {
+			return changelog.NormalizeVer(ver), false
+		}
+	}
+	return tmuxNoneInstalled, false
+}
+
+// resolveGridTarget resolves the managed shllai/grid check-updates row.
+// Managed grid takes precedence; when absent, reports system `grid --version`
+// or "none" with gridManaged=false so update_available is true.
+func resolveGridTarget(ctx context.Context, home string, tgt checkTarget, source string, manifest versions.Manifest) checkUpdateRow {
+	row := checkUpdateRow{
+		name:        tgt.name,
+		formulaLeaf: tgt.formulaLeaf,
+		isGrid:      true,
+	}
+	row.installed, row.gridManaged = probeGridCheckInstalled(ctx, home)
+	resolveDirectEngineLatest(ctx, &row, tgt, source, manifest, changelog.NormalizeVer)
+	return row
+}
+
+func probeGridCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
+	if home != "" {
+		if managedVer, ok := releases.GridInstalled(home); ok {
+			return changelog.NormalizeVer(managedVer), true
+		}
+	}
+	if sysPath := proc.Path(releases.GridBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
+		if ver, ok := probeNormalizedBinaryVersion(ctx, sysPath); ok {
 			return changelog.NormalizeVer(ver), false
 		}
 	}
@@ -456,8 +490,14 @@ func rowUpdateAvailable(r checkUpdateRow) bool {
 		}
 		return releases.CompareTmuxVersion(r.latest, r.installed) > 0
 	}
-	if r.isHexomux {
-		if !r.hexomuxManaged {
+	if r.isGmux {
+		if !r.gmuxManaged {
+			return true
+		}
+		return changelog.CompareVer(r.latest, r.installed) > 0
+	}
+	if r.isGrid {
+		if !r.gridManaged {
 			return true
 		}
 		return changelog.CompareVer(r.latest, r.installed) > 0
@@ -473,8 +513,14 @@ func rowNotable(r checkUpdateRow) bool {
 	if r.isTmux {
 		return rowUpdateAvailable(r) && r.notify != versions.NotifyNever
 	}
-	if r.isHexomux {
-		if !r.hexomuxManaged {
+	if r.isGmux {
+		if !r.gmuxManaged {
+			return rowUpdateAvailable(r) && r.notify != versions.NotifyNever
+		}
+		return versions.Notable(r.notify, r.installed, r.latest)
+	}
+	if r.isGrid {
+		if !r.gridManaged {
 			return rowUpdateAvailable(r) && r.notify != versions.NotifyNever
 		}
 		return versions.Notable(r.notify, r.installed, r.latest)

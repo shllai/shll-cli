@@ -21,7 +21,7 @@ tu          v0.1.0
 hop         v0.1.0
 ```
 
-- **Exactly `len(Roster)+2` rows on stable-only hosts** (`shll`, each `Roster` entry in order, and `hexomux`), plus a conditional trailing `hexokit-grid` row when `hexokit-grid` is installed under `SHLL_HOME` or runnable on `PATH` (`hexokit-grid` / `xk-grid`), omitted when absent (3bbb, i8rm). `version` output is order-agnostic in test (assertions are index-paired to `Roster`, so reorder moves expected and actual in lockstep); only this example's ordering reflects the slice. The `hexokit` row displays `hexokit` regardless of whether the primary `hexokit --version` probe or a legacy `rk --version` / `run-kit --version` fallback succeeded (see [The legacy-name PATH-probe fallback](#the-legacy-name-path-probe-fallback)). The `rk-desktop` row's value comes from the delegated `rk desktop status` probe's `Installed:` line, fed through the same `normalizeVersion` pipeline as every other row (see [The shared install probe](#the-shared-install-probe)). See [cli/commands](/cli/commands.md#hardcoded-tool-roster).
+- **Exactly `len(Roster)+2` rows** (`shll`, each `Roster` entry in order including `grid`, and `gmux`). `version` output is order-agnostic in test (assertions are index-paired to `Roster`, so reorder moves expected and actual in lockstep); only this example's ordering reflects the slice. The `hexokit` row displays `hexokit` regardless of whether the primary `hexokit --version` probe or a legacy `rk --version` / `run-kit --version` fallback succeeded (see [The legacy-name PATH-probe fallback](#the-legacy-name-path-probe-fallback)). The `rk-desktop` row's value comes from the delegated `rk desktop status` probe's `Installed:` line, fed through the same `normalizeVersion` pipeline as every other row (see [The shared install probe](#the-shared-install-probe)). See [cli/commands](/cli/commands.md#hardcoded-tool-roster).
 - Column-aligned via `text/tabwriter` (`src/cmd/shll/version.go:57`) — minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
 - When a row's probed output (`--version` stdout, or the delegated probe's synthetic `<Name> version <value>` line) contains a SemVer-shaped token, the row is normalized to a `v`-prefixed token (e.g. `v1.9.4`). When no such token is present, the row falls through the prefix-strip and raw-passthrough branches and may emit a non-`v` string (e.g. `dev`, or an unparseable banner verbatim) — see the `normalizeVersion` pipeline below for the full contract.
 - **Plain text only.** No ANSI escapes, no JSON, no colors. The output is meant to paste cleanly into bug reports.
@@ -32,10 +32,9 @@ hop         v0.1.0
 
 1. Construct a `tabwriter.Writer` over stdout.
 2. Write `shll\t<normalizeVersion(version)>\n` first, where `version` is the package-level variable (see Ldflags injection below). The shll row goes through the same normalizer as roster rows, so the column is uniform.
-3. For each tool in `Roster` (in order), write `<tool.Name>\t<toolVersion(ctx, tool)>\n`.
-4. Append `hexomux\t<hexomuxVersion(ctx)>\n`, where `hexomuxVersion(ctx)` calls `probeVersionByName(ctx, releases.HexomuxBinaryName)` (`hexomux --version` under `versionTimeout`), normalizes stdout via `normalizeVersion`, and returns `notInstalledLabel` on any error, timeout, or empty result (3bbb).
-5. When `releases.ManagedHome()` succeeds and `hexokitGridVersion(ctx, home)` (`probeHexokitGridStatus(ctx, home)`) finds `hexokit-grid` installed, append `hexokit-grid\t<ver>\n` (emits `st.Version` when `st.VersionOK`, `notInstalledLabel` when a broken managed layout exists, and omits the row when absent). (i8rm)
-6. `w.Flush()` — propagates any write error up.
+3. For each tool in `Roster` (in order, including `grid`), write `<tool.Name>\t<toolVersion(ctx, tool)>\n`.
+4. Append `gmux\t<gmuxVersion(ctx)>\n`, where `gmuxVersion(ctx)` calls `probeVersionByName(ctx, releases.GmuxBinaryName)` (`gmux --version` under `versionTimeout`), normalizes stdout via `normalizeVersion`, and returns `notInstalledLabel` on any error, timeout, or empty result.
+5. `w.Flush()` — propagates any write error up.
 
 `toolVersion(ctx, tool)` (`src/cmd/shll/version.go:208`) is the per-tool resolver:
 
@@ -131,9 +130,8 @@ Properties (Design Decision #5):
 
 Integration scenarios:
 
-- `TestVersion_AllInstalled` — `2 + len(Roster)` rows (`shll`, roster in order, `hexomux`), column-aligned, normalized values.
-- `TestVersion_HexomuxRowCases` — `hexomux` row normalization (`hexomux version v0.1.3` → `v0.1.3`), missing binary → `not installed`, timeout → `not installed`, empty output → `not installed`.
-- `TestVersion_HexokitGridConditionalRow` — omitted when absent; emits normalized prerelease version (`v4.1.0-grid.10` / `v4.1.0-grid.3`) when managed under `SHLL_HOME` or on `PATH` via `xk-grid`. (i8rm)
+- `TestVersion_AllInstalled` — `2 + len(Roster)` rows (`shll`, roster in order including `grid`, `gmux`), column-aligned, normalized values.
+- `TestVersion_GmuxAndGridRowCases` — `gmux` and `grid` row normalization (`gmux version v0.1.4` → `v0.1.4`, `grid version v0.1.0` → `v0.1.0`), missing binary → `not installed`, timeout → `not installed`, empty output → `not installed`, and no legacy `hexomux`/`hexokit-grid` rows.
 - `TestVersion_SomeMissing` — `idea` not installed → row reads `idea  not installed`.
 - `TestVersion_LdflagsInjection` — overrides `version` package var → `shll` row reflects it (after normalization).
 - `TestVersion_DefaultDev` — leaves `version` at `"dev"` → `shll` row reads `dev`.
