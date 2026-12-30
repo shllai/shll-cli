@@ -136,7 +136,7 @@ type ToolSpec struct {
 	Binaries         []string
 	OptionalBinaries []string // optional executables chmod'd 0755 if present in extracted staging
 	Symlinks         []SymlinkSpec
-	OptionalSymlinks []SymlinkSpec                  // symlinks created only when TargetBin exists in staging
+	OptionalSymlinks []SymlinkSpec                 // symlinks created only when TargetBin exists in staging
 	ValidateStaging  func(stagingDir string) error // optional post-extract check before AtomicSwap
 }
 

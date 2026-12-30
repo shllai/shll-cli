@@ -544,10 +544,10 @@ func TestProbeGridStatus_GriddAlignmentAndCodeBridge(t *testing.T) {
 	t.Run("matched pair with code-bridge reports aligned, managed, and shadowed", func(t *testing.T) {
 		home := t.TempDir()
 		seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
-			releases.GridBinaryName:                   "grid-0.2.0",
-			releases.GriddBinaryName:                  "gridd-0.2.0",
-			releases.GridCodeBridgeVSIX:               "vsix",
-			releases.GridCodeBridgeVersion:            "0.2.0\n",
+			releases.GridBinaryName:        "grid-0.2.0",
+			releases.GriddBinaryName:       "gridd-0.2.0",
+			releases.GridCodeBridgeVSIX:    "vsix",
+			releases.GridCodeBridgeVersion: "0.2.0\n",
 		}, releases.GridServerSpec().Symlinks)
 
 		prevPath := proc.Path
