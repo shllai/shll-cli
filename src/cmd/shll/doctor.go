@@ -65,6 +65,16 @@ const (
 	// suggestGridLinkBroken is printed when managed libexec/grid exists but
 	// bin/grid is missing or collides with a non-managed file.
 	suggestGridLinkBroken = "managed grid symlink missing or broken — run 'shll install'"
+	// suggestGriddMissing is printed when gridd is not installed.
+	suggestGriddMissing = "run 'shll install gridd'"
+	// suggestGriddMisaligned is printed when bin/gridd is dangling or misaligned with grid.
+	suggestGriddMisaligned = "gridd is dangling or misaligned with grid — run 'shll install gridd'"
+	// suggestGriddUnreportable is printed when `gridd --version` fails.
+	suggestGriddUnreportable = "installed but 'gridd --version' failed — try 'shll update gridd'"
+	// suggestCodeBridgeIncomplete is printed when code-bridge/ has missing or empty files.
+	suggestCodeBridgeIncomplete = "incomplete code-bridge/ assets — try 'shll update gridd'"
+	// suggestGridDesktopMissing is printed when grid-desktop is not installed.
+	suggestGridDesktopMissing = "run 'shll install grid-desktop'"
 	// suggestPathCollisionFmt takes (binary name, shadowing path, shll bin dir).
 	suggestPathCollisionFmt = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
@@ -639,7 +649,7 @@ func evaluateGrid(ctx context.Context, home string) doctorResult {
 				GriddAligned: boolPtr(false),
 				OnPath:       true,
 				VersionOK:    true,
-				Suggestion:   "gridd is dangling or misaligned with grid — run 'shll install gridd'",
+				Suggestion:   suggestGriddMisaligned,
 			}
 		}
 		if !st.GriddVersionOK {
@@ -651,7 +661,7 @@ func evaluateGrid(ctx context.Context, home string) doctorResult {
 				GriddAligned: boolPtr(true),
 				OnPath:       true,
 				VersionOK:    true,
-				Suggestion:   "installed but 'gridd --version' failed — try 'shll update gridd'",
+				Suggestion:   suggestGriddUnreportable,
 			}
 		}
 		if hasPartialCodeBridge(home, st.ManagedVersion) {
@@ -664,7 +674,7 @@ func evaluateGrid(ctx context.Context, home string) doctorResult {
 				CodeBridgePresent: boolPtr(false),
 				OnPath:            true,
 				VersionOK:         true,
-				Suggestion:        "incomplete code-bridge/ assets — try 'shll update gridd'",
+				Suggestion:        suggestCodeBridgeIncomplete,
 			}
 		}
 	}
@@ -713,7 +723,7 @@ func evaluateGridd(ctx context.Context, home string) doctorResult {
 		return doctorResult{
 			Tool:       releases.GriddBinaryName,
 			Status:     markerFail,
-			Suggestion: "run 'shll install gridd'",
+			Suggestion: suggestGriddMissing,
 		}
 	}
 	if !st.GriddAligned {
@@ -725,7 +735,7 @@ func evaluateGridd(ctx context.Context, home string) doctorResult {
 			GriddAligned: boolPtr(false),
 			OnPath:       st.GriddVersionOK,
 			VersionOK:    st.GriddVersionOK,
-			Suggestion:   "gridd is misaligned or missing managed pair — run 'shll install gridd'",
+			Suggestion:   suggestGriddMisaligned,
 		}
 	}
 	if !st.GriddVersionOK {
@@ -736,7 +746,7 @@ func evaluateGridd(ctx context.Context, home string) doctorResult {
 			GriddAligned: boolPtr(true),
 			OnPath:       true,
 			VersionOK:    false,
-			Suggestion:   "installed but 'gridd --version' failed — try 'shll update gridd'",
+			Suggestion:   suggestGriddUnreportable,
 		}
 	}
 	if hasPartialCodeBridge(home, st.ManagedVersion) {
@@ -749,7 +759,7 @@ func evaluateGridd(ctx context.Context, home string) doctorResult {
 			CodeBridgePresent: boolPtr(false),
 			OnPath:            true,
 			VersionOK:         true,
-			Suggestion:        "incomplete code-bridge/ assets — try 'shll update gridd'",
+			Suggestion:        suggestCodeBridgeIncomplete,
 		}
 	}
 	if st.GriddShadowedBy != "" {
@@ -780,7 +790,7 @@ func evaluateGridd(ctx context.Context, home string) doctorResult {
 func evaluateGridDesktop(env func(string) string, home string) doctorResult {
 	st := probeGridDesktopStatus(env, home)
 	if !st.Installed {
-		sug := "run 'shll install grid-desktop'"
+		sug := suggestGridDesktopMissing
 		if st.RefusalNote != "" {
 			sug = fmt.Sprintf("not installed (%s)", st.RefusalNote)
 		}

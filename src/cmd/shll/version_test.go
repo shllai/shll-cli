@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -133,8 +131,6 @@ func TestVersion_AllInstalled(t *testing.T) {
 	if !strings.HasPrefix(desktopLine, "grid-desktop") || !strings.Contains(desktopLine, "v0.2.0") {
 		t.Errorf("grid-desktop line = %q, want normalized v0.2.0", desktopLine)
 	}
-	_ = os.RemoveAll
-	_ = filepath.Join
 }
 
 func TestVersion_SomeMissing(t *testing.T) {
@@ -750,5 +746,53 @@ func TestVersion_GmuxAndGridRowCases(t *testing.T) {
 				t.Errorf("version output must not contain legacy hexomux or hexokit-grid:\n%s", stdout.String())
 			}
 		})
+	}
+}
+
+func TestVersion_GriddBrokenVsFallback(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv(releases.EnvShllHome, home)
+	seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+		releases.GridBinaryName:  "grid-0.2.0",
+		releases.GriddBinaryName: "gridd-0.2.0",
+	}, releases.GridServerSpec().Symlinks)
+
+	// 1. Broken `gridd` on PATH (non-ErrNotFound failure) -> reports `not installed` without falling back.
+	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == releases.GriddBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Err: errors.New("exit status 1")}
+		}
+		if strings.HasSuffix(req.Name, "/"+releases.GriddBinaryName) {
+			t.Errorf("broken PATH gridd must not fall back to %s", req.Name)
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}})
+	if got := griddVersion(context.Background(), home); got != notInstalledLabel {
+		t.Errorf("broken gridd = %q, want %q", got, notInstalledLabel)
+	}
+
+	// 2. Missing from PATH (ErrNotFound) falls back to <home>/bin/gridd --version.
+	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == releases.GriddBinaryName {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
+		if strings.HasSuffix(req.Name, "/bin/"+releases.GriddBinaryName) && len(req.Args) == 1 && req.Args[0] == "--version" {
+			return proc.Result{Stdout: []byte("gridd version v0.2.0\n")}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}})
+	if got := griddVersion(context.Background(), home); got != "v0.2.0" {
+		t.Errorf("fallback gridd = %q, want v0.2.0", got)
+	}
+
+	// 3. Broken <home>/bin/gridd also reports not installed.
+	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if strings.HasSuffix(req.Name, "/bin/"+releases.GriddBinaryName) {
+			return proc.Result{Err: errors.New("exit status 2")}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}})
+	if got := griddVersion(context.Background(), home); got != notInstalledLabel {
+		t.Errorf("broken managed gridd = %q, want %q", got, notInstalledLabel)
 	}
 }

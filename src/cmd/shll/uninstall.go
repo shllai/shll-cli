@@ -45,6 +45,9 @@ const (
 	shellUnwireHint       = "Before removal, run 'shll setup shell --uninstall' if you want to remove shell integration."
 	agentUnwireHint       = "Before removal, run 'shll setup agent --uninstall' if you want to remove agent skills and hooks."
 	shellManualUnwireFmt  = "To remove shell integration manually, delete the block from '%s' through '%s' (or the legacy block from '%s' through '%s') in your shell startup file."
+	retainedGridNote      = "note: retained grid — still required by gridd; run 'shll uninstall gridd' first or 'shll uninstall grid --all'"
+	retainedGridCLINote   = "note: retained grid CLI — run 'shll uninstall grid' to remove it, or 'shll uninstall grid --all' to remove all Grid components"
+	retainedGmuxNote      = "note: retained gmux — still used by the installed toolkit suite"
 )
 
 type uninstallTarget struct {
@@ -462,13 +465,13 @@ func runGridProfileUninstall(stdin io.Reader, stdout, stderr io.Writer, home str
 				symlinkOnly: true,
 				previewCmd:  fmt.Sprintf("remove %s", filepath.Join(releases.BinDir(home), releases.GriddBinaryName)),
 			})
-		}
-		if gridInstalled || gridLibPresent {
-			notes = append(notes, "note: retained grid CLI — run 'shll uninstall grid' to remove it, or 'shll uninstall grid --all' to remove all Grid components")
+			if gridInstalled || gridLibPresent {
+				notes = append(notes, retainedGridCLINote)
+			}
 		}
 	case sel.grid:
 		if griddPresent {
-			notes = append(notes, "note: retained grid — still required by gridd; run 'shll uninstall gridd' first or 'shll uninstall grid --all'")
+			notes = append(notes, retainedGridNote)
 		} else if gridInstalled || gridLibPresent {
 			targets = append(targets, uninstallTarget{
 				tool:     gridTool,
@@ -484,7 +487,7 @@ func runGridProfileUninstall(stdin io.Reader, stdout, stderr io.Writer, home str
 		_, gmuxLibErr := os.Stat(releases.ToolLibexecDir(home, releases.GmuxBinaryName))
 		if gmuxOK || gmuxLibErr == nil {
 			if hasWholeSuiteToolsForGmux(home) {
-				notes = append(notes, "note: retained gmux — still used by the installed toolkit suite")
+				notes = append(notes, retainedGmuxNote)
 			} else {
 				targets = append(targets, uninstallTarget{
 					tool:     gmuxTool,

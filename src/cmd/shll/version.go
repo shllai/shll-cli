@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"text/tabwriter"
@@ -40,8 +41,9 @@ func newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "print versions of shll and every installed shll tool",
 		Long: `Print a column-aligned plain-text table showing the version of shll itself,
-every roster tool, and managed gmux. Uninstalled tools show "not installed".
-Output is plain text — no colors, no JSON — so it pastes cleanly into bug reports.`,
+every roster tool, managed gmux, gridd, and grid-desktop. Uninstalled tools show
+"not installed". Output is plain text — no colors, no JSON — so it pastes cleanly
+into bug reports.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runVersion(cmd.Context(), cmd.OutOrStdout())
@@ -69,17 +71,17 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 
 func griddVersion(ctx context.Context, home string) string {
 	out, err := probeVersionByName(ctx, releases.GriddBinaryName)
-	if err == nil {
-		if v := normalizeVersion(string(out)); v != "" {
-			return v
-		}
+	if errors.Is(err, proc.ErrNotFound) && home != "" && releases.GriddLinkPresent(home) {
+		out, err = probeVersionByName(ctx, filepath.Join(releases.BinDir(home), releases.GriddBinaryName))
 	}
-	if home != "" {
-		if ver, ok := releases.GriddInstalled(home); ok {
-			return normalizeVersion(ver)
-		}
+	if err != nil {
+		return notInstalledLabel
 	}
-	return notInstalledLabel
+	v := normalizeVersion(string(out))
+	if v == "" {
+		return notInstalledLabel
+	}
+	return v
 }
 
 func gridDesktopVersion(home string) string {

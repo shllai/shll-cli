@@ -224,7 +224,7 @@ func InstallGridDesktop(ctx context.Context, env func(string) string, home strin
 		}
 	}
 
-	expectedHex, err := resolveDesktopExpectedSHA256(ctx, resolved)
+	expectedHex, err := resolveExpectedSHA256FromURLs(ctx, resolved.AssetName, resolved.ChecksumsURLs)
 	if err != nil {
 		return InstallResult{}, err
 	}
@@ -237,37 +237,6 @@ func InstallGridDesktop(ctx context.Context, env func(string) string, home strin
 	default:
 		return InstallResult{}, fmt.Errorf("%w (%s/%s)", ErrDesktopUnsupportedOS, goosFunc(), goarchFunc())
 	}
-}
-
-func resolveDesktopExpectedSHA256(ctx context.Context, resolved ResolvedDesktopRelease) (string, error) {
-	var errs []string
-	for _, u := range resolved.ChecksumsURLs {
-		if u == "" {
-			continue
-		}
-		body, status, err := getBytesWithRetry(ctx, u, resolveRequestTimeout)
-		if err != nil {
-			errs = append(errs, fmt.Sprintf("%s: %v", filepath.Base(u), err))
-			continue
-		}
-		if status != 200 {
-			errs = append(errs, fmt.Sprintf("%s: status %d", filepath.Base(u), status))
-			continue
-		}
-		digest, found, parseErr := lookupChecksum(string(body), resolved.AssetName)
-		if parseErr != nil {
-			return "", fmt.Errorf("%w: malformed checksum in %s for %s: %v",
-				ErrMissingDigest, filepath.Base(u), resolved.AssetName, parseErr)
-		}
-		if found {
-			return digest, nil
-		}
-		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", filepath.Base(u), resolved.AssetName))
-	}
-	if len(errs) == 0 {
-		return "", fmt.Errorf("%w for %s", ErrMissingDigest, resolved.AssetName)
-	}
-	return "", fmt.Errorf("%w for %s (%s)", ErrMissingDigest, resolved.AssetName, strings.Join(errs, "; "))
 }
 
 func installGridDesktopLinux(ctx context.Context, home string, resolved ResolvedDesktopRelease, expectedHex string) (InstallResult, error) {

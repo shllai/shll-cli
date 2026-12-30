@@ -361,7 +361,7 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 				needDesktop = true
 				preview = append(preview, previewRow{
 					label: gridDesktopToolName,
-					cmd:   fmt.Sprintf("download grid-desktop (%s)", releases.GridRepo),
+					cmd:   fmt.Sprintf("download grid-desktop (shllai/%s)", releases.GridRepo),
 				})
 			}
 		}

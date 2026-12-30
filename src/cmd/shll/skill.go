@@ -73,6 +73,10 @@ const skillUnsupportedFmt = "shll skill: %s does not support 'skill' — its ins
 // PATH (proc.ErrNotFound). Takes the tool name. Operational (exit 1).
 const skillNotInstalledFmt = "shll skill: %s is not installed — run 'shll install'"
 
+// skillDesktopUnsupportedFmt is the one-line stderr notice for a packaged desktop
+// application (grid-desktop) that has no CLI `skill` command (never launched).
+const skillDesktopUnsupportedFmt = "shll skill: %s is a desktop application and does not expose a CLI 'skill' command"
+
 // skillTopicTimeoutFmt is the one-line stderr notice for a two-arg topic passthrough
 // whose `<tool> skill <topic>` child never produced a usable exit code: it was killed
 // by the skillProbeTimeout deadline (or another signal), which proc.RunCaptured surfaces
@@ -201,6 +205,10 @@ func writeSkillBundle(ctx context.Context, stdout, stderr io.Writer, name string
 		// validTargets() includes shll, which IS a valid skill target here.
 		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf("shll skill: unknown tool %q (valid: %s)", name, validTargets())}
 	}
+	if tool.Name == gridDesktopToolName {
+		fmt.Fprintf(stderr, skillDesktopUnsupportedFmt+"\n", tool.Name)
+		return errSilent
+	}
 
 	// Resolve the skill argv from the roster (fab-kit → `fab skill`; default
 	// `<tool.Name> skill`). Notices below keep printing tool.Name — the
@@ -281,6 +289,10 @@ func writeSkillTopic(ctx context.Context, stdout, stderr io.Writer, name, topic 
 		// Unknown name → usage error, exit 2 — same diagnostic as the one-arg form,
 		// checked before any subprocess. validTargets() includes shll.
 		return &errExitCode{code: usageExitCode, msg: fmt.Sprintf("shll skill: unknown tool %q (valid: %s)", name, validTargets())}
+	}
+	if tool.Name == gridDesktopToolName {
+		fmt.Fprintf(stderr, skillDesktopUnsupportedFmt+"\n", tool.Name)
+		return errSilent
 	}
 
 	// Resolve the skill argv from the roster (fab-kit → `fab skill <topic>`;

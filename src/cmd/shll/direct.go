@@ -521,6 +521,17 @@ func probeInstalledVersionAny(ctx context.Context, home string, t Tool, hasLegac
 	if t.Probe != nil {
 		return probeToolInstalledVersion(ctx, t)
 	}
+	if t.Name == gridDesktopToolName {
+		if ver, ok := releases.GridDesktopInstalled(home); ok {
+			return true, changelog.NormalizeVer(ver)
+		}
+		return false, ""
+	}
+	if t.Name == griddToolName {
+		if ver, ok := releases.GriddInstalled(home); ok {
+			return true, changelog.NormalizeVer(ver)
+		}
+	}
 	if home != "" {
 		if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
 			return true, changelog.NormalizeVer(ver)

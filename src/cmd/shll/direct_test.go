@@ -628,3 +628,52 @@ func TestProbeGridDesktopStatus(t *testing.T) {
 		t.Fatalf("installed gridDesktopStatus = %+v", st)
 	}
 }
+
+func TestProbeInstalledVersionAny_GridDesktopAndGriddNoGuiLaunch(t *testing.T) {
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+	home := t.TempDir()
+
+	seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+		releases.GridDesktopAppImageBin: "appimage",
+	}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+	seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+		releases.GridBinaryName:  "grid-0.2.0",
+		releases.GriddBinaryName: "gridd-0.2.0",
+	}, releases.GridServerSpec().Symlinks)
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == gridDesktopToolName {
+			t.Errorf("probeInstalledVersionAny must never execute GUI binary %q", req.Name)
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	deskTool, ok := lookupManagedTool(gridDesktopToolName)
+	if !ok {
+		t.Fatal("grid-desktop missing from lookupManagedTool")
+	}
+	if installed, ver := probeInstalledVersionAny(context.Background(), home, deskTool, func() bool { return false }); !installed || ver != "0.2.0" {
+		t.Fatalf("grid-desktop probeInstalledVersionAny = (%v, %q), want (true, 0.2.0)", installed, ver)
+	}
+	if len(f.recordedCalls()) != 0 {
+		t.Errorf("grid-desktop probe spawned subprocesses: %+v", f.recordedCalls())
+	}
+
+	griddT, ok := lookupManagedTool(griddToolName)
+	if !ok {
+		t.Fatal("gridd missing from lookupManagedTool")
+	}
+	if installed, ver := probeInstalledVersionAny(context.Background(), home, griddT, func() bool { return false }); !installed || ver != "0.2.0" {
+		t.Fatalf("gridd probeInstalledVersionAny = (%v, %q), want (true, 0.2.0)", installed, ver)
+	}
+
+	// Empty home reports absent for grid-desktop with zero subprocesses.
+	emptyHome := t.TempDir()
+	if installed, ver := probeInstalledVersionAny(context.Background(), emptyHome, deskTool, func() bool { return false }); installed || ver != "" {
+		t.Fatalf("absent grid-desktop = (%v, %q), want (false, '')", installed, ver)
+	}
+	if len(f.recordedCalls()) != 0 {
+		t.Errorf("absent grid-desktop probe spawned subprocesses: %+v", f.recordedCalls())
+	}
+}

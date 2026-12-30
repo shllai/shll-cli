@@ -543,8 +543,12 @@ func VerifyAndInstall(ctx context.Context, home string, spec ToolSpec, resolved 
 }
 
 func resolveExpectedSHA256(ctx context.Context, resolved ResolvedRelease) (string, error) {
+	return resolveExpectedSHA256FromURLs(ctx, resolved.TarballName, []string{resolved.ChecksumsURL, resolved.SHA256SUMSURL})
+}
+
+func resolveExpectedSHA256FromURLs(ctx context.Context, assetName string, urls []string) (string, error) {
 	var errs []string
-	for _, u := range []string{resolved.ChecksumsURL, resolved.SHA256SUMSURL} {
+	for _, u := range urls {
 		if u == "" {
 			continue
 		}
@@ -557,21 +561,21 @@ func resolveExpectedSHA256(ctx context.Context, resolved ResolvedRelease) (strin
 			errs = append(errs, fmt.Sprintf("%s: status %d", path.Base(u), status))
 			continue
 		}
-		digest, found, parseErr := lookupChecksum(string(body), resolved.TarballName)
+		digest, found, parseErr := lookupChecksum(string(body), assetName)
 		if parseErr != nil {
 			return "", fmt.Errorf("%w: malformed checksum in %s for %s: %v",
-				ErrMissingDigest, path.Base(u), resolved.TarballName, parseErr)
+				ErrMissingDigest, path.Base(u), assetName, parseErr)
 		}
 		if found {
 			return digest, nil
 		}
-		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", path.Base(u), resolved.TarballName))
+		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", path.Base(u), assetName))
 	}
 
 	if len(errs) == 0 {
-		return "", fmt.Errorf("%w for %s", ErrMissingDigest, resolved.TarballName)
+		return "", fmt.Errorf("%w for %s", ErrMissingDigest, assetName)
 	}
-	return "", fmt.Errorf("%w for %s (%s)", ErrMissingDigest, resolved.TarballName, strings.Join(errs, "; "))
+	return "", fmt.Errorf("%w for %s (%s)", ErrMissingDigest, assetName, strings.Join(errs, "; "))
 }
 
 func parseHexDigest(raw string) (string, error) {

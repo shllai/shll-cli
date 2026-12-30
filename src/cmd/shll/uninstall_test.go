@@ -897,4 +897,23 @@ func TestUninstall_GridProfilesAndRetention(t *testing.T) {
 			t.Fatal("grid-desktop should be removed")
 		}
 	})
+
+	t.Run("uninstall gridd when gridd is absent prints Nothing to uninstall without spurious retention note", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+			releases.GridBinaryName: "grid-0.2.0",
+		}, releases.GridClientSpec().Symlinks)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{yes: true}, []string{"gridd"}); err != nil {
+			t.Fatalf("err = %v, stderr=%s", err, stderr.String())
+		}
+		if strings.TrimSpace(stdout.String()) != uninstallNothingMsg {
+			t.Fatalf("stdout = %q, want %q", stdout.String(), uninstallNothingMsg)
+		}
+		if _, ok := releases.GridInstalled(home); !ok {
+			t.Fatal("grid CLI should stay intact")
+		}
+	})
 }

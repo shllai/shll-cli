@@ -198,19 +198,19 @@
 
 - [x] T001 Extend `src/internal/releases/layout.go` with `RemoveManagedSymlink(home, tool, linkName)`, rollback of `backupDir` if `atomicSymlink(ver, curLink)` fails in `AtomicSwap`, stale `.tmp-*` symlink cleanup in `BinDir`, and a package-internal `atomicSymlinkFn` seam for deterministic interrupted-swap tests; add unit tests in `src/internal/releases/layout_test.go` <!-- R2 -->
 - [x] T002 Extend `src/internal/releases/releases.go` and `src/internal/releases/grid.go` with optional-binary/optional-symlink handling on `ToolSpec`, SHL-170 constants (`GriddBinaryName`, `GridDesktopName`, `GridCodeBridgeDir`, `GridCodeBridgeVSIX`, `GridCodeBridgeVersion`), `GridClientSpec()`, `GridServerSpec()`, `GridAutoSpec(requireGridd bool)`, `code-bridge/` completeness validation, and stateless helpers (`GriddInstalled`, `GriddLinkPresent`, `GridCodeBridgeInstalled`, `LinkGriddAtCurrent`); add candidate + legacy archive and interrupted-swap unit tests in `src/internal/releases/grid_test.go` <!-- R1 -->
-- [x] T003 [P] Implement `src/internal/releases/grid_desktop.go` with `GridDesktopAssetName`, fail-closed SHA256 verification (`checksums.txt` / `SHA256SUMS` / `grid-desktop-checksums.txt`), Linux managed AppImage install/inspect/remove (`libexec/grid-desktop/<ver>/grid-desktop.AppImage` + `bin/grid-desktop`, graphical display check with `ErrDesktopHeadlessLinux`), and macOS `Grid.app` install/inspect/remove (`Info.plist` + injectable `DesktopRunner` seam wired to `internal/proc` for `hdiutil`/`codesign`/`ditto`); add offline unit tests in `src/internal/releases/grid_desktop_test.go` <!-- R3 -->
+- [x] T003 [P] Implement `src/internal/releases/grid_desktop.go` with `GridDesktopAssetName`, fail-closed SHA256 verification (`checksums.txt` / `SHA256SUMS` / `grid-desktop-checksums.txt`), Linux managed AppImage install/inspect/remove (`libexec/grid-desktop/<ver>/grid-desktop.AppImage` + `bin/grid-desktop`, graphical display check with `ErrDesktopHeadlessLinux`), and macOS `Grid.app` install/inspect/remove (`Info.plist` + injectable `DesktopRunner` seam wired to `internal/proc` for `hdiutil`/`codesign`/`ditto`); add offline unit tests in `src/internal/releases/grid_desktop_test.go` <!-- R3 --> <!-- rework: deduplicate resolveDesktopExpectedSHA256 via shared resolveExpectedSHA256FromURLs in releases.go -->
 
 ### Phase 2: Core Implementation
 
 - [x] T004 Update `src/cmd/shll/tools.go` (and `src/cmd/shll/tools_test.go`) to define Grid profile constants (`griddToolName`, `gridDesktopToolName`, `allFlag`), parse/validate Grid profile invocations (`parseGridProfileArgs`), and accept `gridd` and `grid-desktop` in `resolveTargets` and `validTargets` while preserving the 9-tool `Roster` <!-- R4 -->
-- [x] T005 Update `src/cmd/shll/direct.go` to extend `gridStatus` and `probeGridStatus` with `gridd` presence, alignment, symlink validity, `--version`, `PATH` shadow collision, and `code-bridge/` checks, plus add `gridDesktopStatus` and `probeGridDesktopStatus` <!-- R8 -->
+- [x] T005 Update `src/cmd/shll/direct.go` to extend `gridStatus` and `probeGridStatus` with `gridd` presence, alignment, symlink validity, `--version`, `PATH` shadow collision, and `code-bridge/` checks, plus add `gridDesktopStatus` and `probeGridDesktopStatus` <!-- R8 --> <!-- rework: handle grid-desktop and gridd statelessly in probeInstalledVersionAny and prevent skill.go from launching grid-desktop GUI AppImage -->
 - [x] T006 Update `src/cmd/shll/install.go` (and `src/cmd/shll/install_test.go`) to add `--all` flag and support `shll install grid`, `shll install gridd`, `shll install grid-desktop`, and `shll install grid --all` (with `--dry-run`, `--no-shell-setup`, `--no-agent-setup`), plus auto-adopt matched `grid`+`gridd` on bare whole-suite `shll install` while degrading gracefully on legacy `grid`-only archives <!-- R5 -->
 - [x] T007 Update `src/cmd/shll/update.go` (and `src/cmd/shll/update_test.go`) to add `--all` flag, decouple standalone `shll update grid` from `gmux`, keep `grid`+`gridd` atomically aligned whenever `gridd` is active (failing closed on legacy `grid`-only archives), support `shll update gridd`, `shll update grid-desktop`, and `shll update grid --all`, and preserve post-swap hooks and live `gmuxd` processes <!-- R6 -->
-- [x] T008 Update `src/cmd/shll/uninstall.go` (and `src/cmd/shll/uninstall_test.go`) to add `--all` flag and support `shll uninstall grid`, `shll uninstall gridd`, `shll uninstall grid-desktop`, and `shll uninstall grid --all` with stateless dependency retention, confirmation / `--dry-run` / `--yes` / non-TTY guard, and whole-suite cleanup of `bin/gridd` and managed `grid-desktop` <!-- R7 -->
+- [x] T008 Update `src/cmd/shll/uninstall.go` (and `src/cmd/shll/uninstall_test.go`) to add `--all` flag and support `shll uninstall grid`, `shll uninstall gridd`, `shll uninstall grid-desktop`, and `shll uninstall grid --all` with stateless dependency retention, confirmation / `--dry-run` / `--yes` / non-TTY guard, and whole-suite cleanup of `bin/gridd` and managed `grid-desktop` <!-- R7 --> <!-- rework: gate grid CLI retention note on griddPresent when gridd is absent -->
 
 ### Phase 3: Integration, Edge Cases & Fixture Verification
 
-- [x] T009 Update `src/cmd/shll/doctor.go`, `src/cmd/shll/version.go`, `src/cmd/shll/check_updates.go` (and `doctor_test.go`, `version_test.go`, `check_updates_test.go`) to enrich bare `shll doctor`'s `grid` row with `gridd` pair-alignment/`code-bridge/`/shadow checks, add profile-scoped `shll doctor [grid|gridd|grid-desktop]` and `shll doctor grid --all` (text + `--json`), and add `gridd` and `grid-desktop` rows to `shll version` <!-- R8 -->
+- [x] T009 Update `src/cmd/shll/doctor.go`, `src/cmd/shll/version.go`, `src/cmd/shll/check_updates.go` (and `doctor_test.go`, `version_test.go`, `check_updates_test.go`) to enrich bare `shll doctor`'s `grid` row with `gridd` pair-alignment/`code-bridge/`/shadow checks, add profile-scoped `shll doctor [grid|gridd|grid-desktop]` and `shll doctor grid --all` (text + `--json`), and add `gridd` and `grid-desktop` rows to `shll version` <!-- R8 --> <!-- rework: fix griddVersion fallback on broken PATH binary and clean unused imports in version_test.go -->
 - [x] T010 Write end-to-end offline fixture test suite in `src/cmd/shll/grid_profiles_test.go` (and update `src/cmd/shll/grid_gmux_test.go`) covering candidate matched-pair archives, legacy `grid`-only archives, all 4 clean installs, incremental combinations, updates, interrupted swaps with retry recovery, inspection (`doctor`/`version`), removal with dependency retention, live running `gmuxd` PID preservation, `~/.config/grid` + `$XDG_STATE_HOME/grid` preservation, and unrelated toolkit isolation <!-- R1, R2, R3, R5, R6, R7, R8 -->
 
 ### Phase 4: Polish & Documentation
@@ -230,58 +230,62 @@
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `GridClientSpec`, `GridServerSpec`, `GridAutoSpec`, `GriddInstalled`, `GriddLinkPresent`, `GridCodeBridgeInstalled`, `LinkGriddAtCurrent`, and `RemoveManagedSymlink` are implemented and handle both SHL-170 dual-binary archives (`grid`, `gridd`, `code-bridge/{grid-code-bridge.vsix,VERSION}`) and legacy `grid`-only archives
-- [ ] A-002 R2: `AtomicSwap` restores `backupDir` on `current` flip failure, defers `pruneOldVersions` until all symlinks succeed, and cleans stale `.staging-*`/`.replacing-*`/`.download-*`/`.tmp-*` files on retry
-- [ ] A-003 R3: `grid_desktop.go` resolves, fail-closed SHA256-verifies, installs, inspects, updates, and removes `grid-desktop` on Linux (managed AppImage layout + display check) and macOS (`Grid.app` + `Info.plist` + `internal/proc` runner seam) with zero local `grid`/`gridd`/`gmux`/`tmux` dependencies
-- [ ] A-004 R4: `tools.go` preserves the 9-tool `Roster` and `TestRosterOrder`, accepts `gridd` and `grid-desktop` in `resolveTargets`/`validTargets`, and validates Grid profiles + `--all` flag consistently
-- [ ] A-005 R5: `shll install grid`, `shll install gridd`, `shll install grid-desktop`, `shll install grid --all`, and bare `shll install` each provision their exact required components and nothing outside their profile boundary
-- [ ] A-006 R6: `shll update grid` (client-only vs aligned with active `gridd`), `shll update gridd`, `shll update grid-desktop`, `shll update grid --all`, and bare `shll update` obey client isolation, host-pair alignment, legacy fail-closed guard, stable post-swap hooks, and live-`gmuxd` safety
-- [ ] A-007 R7: `shll uninstall grid`, `shll uninstall gridd`, `shll uninstall grid-desktop`, `shll uninstall grid --all`, and bare `shll uninstall` enforce confirmation/`--dry-run`/`--yes`/non-TTY guard and stateless dependency retention
-- [ ] A-008 R8: `shll doctor` (bare and profile-scoped `grid`, `gridd`, `grid-desktop`, `grid --all`, text + `--json`), `shll version`, and `shll check-updates` accurately inspect healthy, missing, dangling, misaligned, and shadowed states
-- [ ] A-009 R9: `docs/site/standards/install-composition.md`, synced `src/cmd/shll/standards/install-composition.md`, `src/cmd/shll/skill/skill.md`, `src/cmd/shll/root.go`, and `docs/demos/grid-profiles.demo` document the archive contract and independent profiles
+- [x] A-001 R1: `GridClientSpec`, `GridServerSpec`, `GridAutoSpec`, `GriddInstalled`, `GriddLinkPresent`, `GridCodeBridgeInstalled`, `LinkGriddAtCurrent`, and `RemoveManagedSymlink` are implemented and handle both SHL-170 dual-binary archives (`grid`, `gridd`, `code-bridge/{grid-code-bridge.vsix,VERSION}`) and legacy `grid`-only archives
+- [x] A-002 R2: `AtomicSwap` restores `backupDir` on `current` flip failure, defers `pruneOldVersions` until all symlinks succeed, and cleans stale `.staging-*`/`.replacing-*`/`.download-*`/`.tmp-*` files on retry
+- [x] A-003 R3: `grid_desktop.go` resolves, fail-closed SHA256-verifies, installs, inspects, updates, and removes `grid-desktop` on Linux (managed AppImage layout + display check) and macOS (`Grid.app` + `Info.plist` + `internal/proc` runner seam) with zero local `grid`/`gridd`/`gmux`/`tmux` dependencies
+- [x] A-004 R4: `tools.go` preserves the 9-tool `Roster` and `TestRosterOrder`, accepts `gridd` and `grid-desktop` in `resolveTargets`/`validTargets`, and validates Grid profiles + `--all` flag consistently
+- [x] A-005 R5: `shll install grid`, `shll install gridd`, `shll install grid-desktop`, `shll install grid --all`, and bare `shll install` each provision their exact required components and nothing outside their profile boundary
+- [x] A-006 R6: `shll update grid` (client-only vs aligned with active `gridd`), `shll update gridd`, `shll update grid-desktop`, `shll update grid --all`, and bare `shll update` obey client isolation, host-pair alignment, legacy fail-closed guard, stable post-swap hooks, and live-`gmuxd` safety
+- [x] A-007 R7: `shll uninstall grid`, `shll uninstall gridd`, `shll uninstall grid-desktop`, `shll uninstall grid --all`, and bare `shll uninstall` enforce confirmation/`--dry-run`/`--yes`/non-TTY guard and stateless dependency retention
+- [x] A-008 R8: `shll doctor` (bare and profile-scoped `grid`, `gridd`, `grid-desktop`, `grid --all`, text + `--json`), `shll version`, and `shll check-updates` accurately inspect healthy, missing, dangling, misaligned, and shadowed states
+- [x] A-009 R9: `docs/site/standards/install-composition.md`, synced `src/cmd/shll/standards/install-composition.md`, `src/cmd/shll/skill/skill.md`, `src/cmd/shll/root.go`, and `docs/demos/grid-profiles.demo` document the archive contract and independent profiles
 
 ### Behavioral Correctness
 
-- [ ] A-010 R6: Client-only `shll update grid` no longer pulls in `gmux`, `tmux`, or `gridd` (previous unconditional `gridSelected && !gmuxSelected` coupling removed for client-only hosts)
-- [ ] A-011 R5: Positional arguments on `shll install` and `shll uninstall` accept Grid profiles (`grid`, `gridd`, `grid-desktop`, `grid --all`) while still rejecting non-Grid tool names before any probe
-- [ ] A-012 R8: Bare `shll doctor` preserves its whole-suite row set while validating `gridd` alignment and `code-bridge/` when `bin/gridd` is active; profile-scoped `shll doctor` exits `0` on clean single-profile hosts
-- [ ] A-013 R9: `TestStandardsEmbedMatchesCanonical` and `help-dump` conformance tests pass after standard and CLI flag updates
+- [x] A-010 R6: Client-only `shll update grid` no longer pulls in `gmux`, `tmux`, or `gridd` (previous unconditional `gridSelected && !gmuxSelected` coupling removed for client-only hosts)
+- [x] A-011 R5: Positional arguments on `shll install` and `shll uninstall` accept Grid profiles (`grid`, `gridd`, `grid-desktop`, `grid --all`) while still rejecting non-Grid tool names before any probe
+- [x] A-012 R8: Bare `shll doctor` preserves its whole-suite row set while validating `gridd` alignment and `code-bridge/` when `bin/gridd` is active; profile-scoped `shll doctor` exits `0` on clean single-profile hosts
+- [x] A-013 R9: `TestStandardsEmbedMatchesCanonical` and `help-dump` conformance tests pass after standard and CLI flag updates
 
 ### Scenario Coverage
 
-- [ ] A-014 R5: Offline fixture tests verify all 4 clean installs (`grid`, `gridd`, `grid-desktop`, `grid --all`) and verify neither client profile pulls in `tmux`, `gmux`, or a local server
-- [ ] A-015 R5: Offline fixture tests verify incremental profile combinations (`grid` → `gridd`, `grid` → `grid-desktop`, `grid-desktop` → `grid`, `gridd` → `grid-desktop`, `grid` → `grid --all`) and coexistence with unrelated toolkit installations
-- [ ] A-016 R6: Offline fixture tests verify updates across old (`grid`-only) and new (matched-pair) archives, including client update without remote upgrade, host-pair alignment, and live running `gmuxd` PID survival
-- [ ] A-017 R2: Offline fixture tests simulate interrupted swaps (download, checksum, missing `gridd`, injected symlink/rename failure, stale temp files) and verify prior stable executable paths survive and retry converges
-- [ ] A-018 R7: Offline fixture tests verify removal with dependency retention (`uninstall grid` retains when `gridd` present; `uninstall gridd` retains `grid` and retains `gmux` when whole-suite present; `uninstall grid-desktop` leaves CLI/daemon intact; `uninstall grid --all` cleans all Grid components while preserving `~/.config/grid`, `$XDG_STATE_HOME/grid`, live `gmuxd`, and unrelated tools)
-- [ ] A-019 R8: Offline fixture tests verify `shll doctor` (bare and profile-scoped, text + `--json`) and `shll version` across healthy, dangling, misaligned, and PATH-shadowed setups
+- [x] A-014 R5: Offline fixture tests verify all 4 clean installs (`grid`, `gridd`, `grid-desktop`, `grid --all`) and verify neither client profile pulls in `tmux`, `gmux`, or a local server
+- [x] A-015 R5: Offline fixture tests verify incremental profile combinations (`grid` → `gridd`, `grid` → `grid-desktop`, `grid-desktop` → `grid`, `gridd` → `grid-desktop`, `grid` → `grid --all`) and coexistence with unrelated toolkit installations
+- [x] A-016 R6: Offline fixture tests verify updates across old (`grid`-only) and new (matched-pair) archives, including client update without remote upgrade, host-pair alignment, and live running `gmuxd` PID survival
+- [x] A-017 R2: Offline fixture tests simulate interrupted swaps (download, checksum, missing `gridd`, injected symlink/rename failure, stale temp files) and verify prior stable executable paths survive and retry converges
+- [x] A-018 R7: Offline fixture tests verify removal with dependency retention (`uninstall grid` retains when `gridd` present; `uninstall gridd` retains `grid` and retains `gmux` when whole-suite present; `uninstall grid-desktop` leaves CLI/daemon intact; `uninstall grid --all` cleans all Grid components while preserving `~/.config/grid`, `$XDG_STATE_HOME/grid`, live `gmuxd`, and unrelated tools)
+- [x] A-019 R8: Offline fixture tests verify `shll doctor` (bare and profile-scoped, text + `--json`) and `shll version` across healthy, dangling, misaligned, and PATH-shadowed setups
 
 ### Edge Cases & Error Handling
 
-- [ ] A-020 R1: Installing or updating `gridd` (or updating `grid` when `bin/gridd` is active) against a legacy `grid`-only archive fails closed without modifying `libexec/grid/current` or `bin/`
-- [ ] A-021 R3: Headless Linux skips `grid-desktop` cleanly with a note during `grid --all` and fails with an actionable message on explicit `shll install grid-desktop`
-- [ ] A-022 R4: Passing `--all` without `grid` (e.g. `shll install --all`, `shll update gridd --all`, `shll uninstall --all`, `shll doctor --all`) exits with usage code `2`
-- [ ] A-023 R7: Profile-scoped `shll uninstall` refuses on non-TTY stdin without `--yes` and makes zero disk mutations under `--dry-run`
+- [x] A-020 R1: Installing or updating `gridd` (or updating `grid` when `bin/gridd` is active) against a legacy `grid`-only archive fails closed without modifying `libexec/grid/current` or `bin/`
+- [x] A-021 R3: Headless Linux skips `grid-desktop` cleanly with a note during `grid --all` and fails with an actionable message on explicit `shll install grid-desktop`
+- [x] A-022 R4: Passing `--all` without `grid` (e.g. `shll install --all`, `shll update gridd --all`, `shll uninstall --all`, `shll doctor --all`) exits with usage code `2`
+- [x] A-023 R7: Profile-scoped `shll uninstall` refuses on non-TTY stdin without `--yes` and makes zero disk mutations under `--dry-run`
 
 ### Code Quality
 
-- [ ] A-024 Pattern consistency: New code follows existing `internal/releases` and `cmd/shll` naming, error-sentinel (`errSilent`/`errExitCode`), and tabwriter/JSON patterns
-- [ ] A-025 No unnecessary duplication: Shared Grid profile parsing, symlink helpers, and checksum/download primitives are reused across `install`, `update`, `uninstall`, and `doctor`
-- [ ] A-026 Focused functions & named constants: No magic strings/timeouts/paths; functions stay concise and readable per `fab/project/code-quality.md`
-- [ ] A-027 Cross-platform compilation: `GOOS={darwin,linux} GOARCH={amd64,arm64} go build ./cmd/shll` succeeds cleanly and `go test -race ./...` passes from `src/`
-- [ ] A-028 Stateless design: Zero state files or databases are created; all profile state is re-derived from `<shll-home>` and platform bundle paths (Constitution II)
+- [x] A-024 Pattern consistency: New code follows existing `internal/releases` and `cmd/shll` naming, error-sentinel (`errSilent`/`errExitCode`), and tabwriter/JSON patterns
+- [x] A-025 No unnecessary duplication: Shared Grid profile parsing, symlink helpers, and checksum/download primitives are reused across `install`, `update`, `uninstall`, and `doctor`
+- [x] A-026 Focused functions & named constants: No magic strings/timeouts/paths; functions stay concise and readable per `fab/project/code-quality.md`
+- [x] A-027 Cross-platform compilation: `GOOS={darwin,linux} GOARCH={amd64,arm64} go build ./cmd/shll` succeeds cleanly and `go test -race ./...` passes from `src/`
+- [x] A-028 Stateless design: Zero state files or databases are created; all profile state is re-derived from `<shll-home>` and platform bundle paths (Constitution II)
 
 ### Security
 
-- [ ] A-029 R3: All subprocesses (including macOS `hdiutil`/`codesign`/`ditto` in `grid_desktop.go`) route through `internal/proc` with explicit argument slices and context timeouts — zero shell strings and zero raw `os/exec` in `src/cmd/shll/` (Constitution I)
-- [ ] A-030 R1: All `net/http` usage remains strictly isolated inside `src/internal/releases/` (`TestCmdShllNoNetHTTP` passes)
-- [ ] A-031 R3: Both tarballs and `grid-desktop` assets enforce fail-closed SHA256 verification before any extraction or filesystem swap
+- [x] A-029 R3: All subprocesses (including macOS `hdiutil`/`codesign`/`ditto` in `grid_desktop.go`) route through `internal/proc` with explicit argument slices and context timeouts — zero shell strings and zero raw `os/exec` in `src/cmd/shll/` (Constitution I)
+- [x] A-030 R1: All `net/http` usage remains strictly isolated inside `src/internal/releases/` (`TestCmdShllNoNetHTTP` passes)
+- [x] A-031 R3: Both tarballs and `grid-desktop` assets enforce fail-closed SHA256 verification before any extraction or filesystem swap
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/internal/releases/grid.go:38` (`GridSpec`) — now delegates to `GridClientSpec()` with zero production call sites (only called by existing unit tests in `grid_test.go`, `direct_test.go`, and `install_test.go`); removable once tests reference `GridClientSpec()`.
 
 ## Assumptions
 
