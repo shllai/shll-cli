@@ -15,6 +15,8 @@ import { promisify } from 'node:util';
 import vm from 'node:vm';
 import {
   DEFAULT_REDIRECT_RULES,
+  LINEAR_OAUTH_CALLBACK_CSP,
+  LINEAR_OAUTH_CALLBACK_PATH,
   applyRules,
   buildFallbackMap,
   buildVersionsManifest,
@@ -26,6 +28,7 @@ import {
   isValidTmuxVersion,
   mergeFloorPaths,
   render404,
+  renderLinearOAuthCallback,
   renderSecurityTxt,
   renderStub,
   stripVersionPrefix,
@@ -191,6 +194,8 @@ test('canonicalPath, applyRules, isFileLike, and isLocallyOwned behave as specif
   assert.equal(isLocallyOwned('/install/'), true);
   assert.equal(isLocallyOwned('/link'), true);
   assert.equal(isLocallyOwned('/versions.json'), true);
+  assert.equal(isLocallyOwned('/oauth/linear/callback'), true);
+  assert.equal(isLocallyOwned('/oauth/linear/callback/'), true);
   assert.equal(isLocallyOwned('/llms.txt'), false);
 });
 
@@ -211,6 +216,10 @@ test('validateMap ignores map.keep and enforces origin, traversal, owned-path, a
   const collidesOwned = mapWith({});
   collidesOwned.redirects['/link/'] = 'https://hexokit.com/link/';
   assert.throws(() => validateMap(collidesOwned), /locally owned/);
+
+  const collidesOAuth = mapWith({});
+  collidesOAuth.redirects['/oauth/linear/callback/'] = 'https://hexokit.com/oauth/linear/callback/';
+  assert.throws(() => validateMap(collidesOAuth), /locally owned/);
 
   const badEquiv = mapWith({});
   badEquiv.redirects['/wt/'] = 'https://hexokit.com/other/';
@@ -280,6 +289,231 @@ test('renderSecurityTxt emits shll.ai canonical with 6-month expiry', () => {
   assert.match(text, /Canonical: https:\/\/shll\.ai\/\.well-known\/security\.txt/);
   assert.match(text, /Policy: https:\/\/github\.com\/shllai\/\.github\/blob\/main\/SECURITY\.md/);
   assert.match(text, /Expires: 2027-06-17T00:00:00\.000Z/);
+});
+
+/** Build a minimal mock DOM for testing the Linear OAuth callback script hermetically. */
+function makeOAuthDom(url, { clipboardWrite, execCommandResult = true } = {}) {
+  const parsed = new URL(url);
+  const elements = new Map();
+  const makeEl = (id, { hidden = false, textContent = '' } = {}) => {
+    const listeners = new Map();
+    const el = {
+      id,
+      hidden,
+      value: '',
+      textContent,
+      className: '',
+      attributes: {},
+      selected: false,
+      focused: false,
+      set innerHTML(_) {
+        throw new Error(`innerHTML must never be used (touched on #${id})`);
+      },
+      setAttribute(name, val) {
+        this.attributes[name] = val;
+      },
+      addEventListener(type, fn) {
+        listeners.set(type, fn);
+      },
+      async trigger(type) {
+        const fn = listeners.get(type);
+        if (fn) await fn();
+      },
+      focus() {
+        this.focused = true;
+      },
+      select() {
+        this.selected = true;
+      },
+      setSelectionRange() {},
+    };
+    elements.set(id, el);
+    return el;
+  };
+
+  makeEl('view-success', { hidden: true });
+  makeEl('view-error', { hidden: true });
+  makeEl('view-empty', { hidden: false });
+  makeEl('callback-url');
+  makeEl('copy-url', { textContent: 'Copy callback URL' });
+  makeEl('copy-url-status');
+  makeEl('auth-code');
+  makeEl('copy-code', { textContent: 'Copy code' });
+  makeEl('copy-code-status');
+  makeEl('state-row', { hidden: true });
+  makeEl('auth-state');
+  makeEl('error-code');
+  makeEl('error-description', { hidden: true });
+
+  const appended = [];
+  const execCommands = [];
+  const replaceStateCalls = [];
+  const locationObj = {
+    href: parsed.href,
+    pathname: parsed.pathname,
+    search: parsed.search,
+    hash: parsed.hash,
+  };
+  const historyObj = {
+    replaceState(state, title, nextUrl) {
+      replaceStateCalls.push([{ ...state }, title, nextUrl]);
+      locationObj.search = '';
+      locationObj.hash = '';
+      locationObj.href = `${parsed.origin}${nextUrl}`;
+    },
+  };
+  const documentObj = {
+    getElementById: (id) => {
+      if (!elements.has(id)) throw new Error(`unexpected getElementById('${id}')`);
+      return elements.get(id);
+    },
+    createElement: (tag) => makeEl(`created-${tag}-${appended.length}`),
+    body: {
+      appendChild(node) {
+        appended.push(node);
+      },
+      removeChild(node) {
+        node.removed = true;
+      },
+    },
+    execCommand(cmd) {
+      execCommands.push(cmd);
+      return execCommandResult;
+    },
+  };
+  const navigatorObj = clipboardWrite ? { clipboard: { writeText: clipboardWrite } } : {};
+  const context = {
+    window: { location: locationObj },
+    location: locationObj,
+    history: historyObj,
+    document: documentObj,
+    navigator: navigatorObj,
+    URLSearchParams,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+  };
+  return { context, elements, replaceStateCalls, appended, execCommands };
+}
+
+test('renderLinearOAuthCallback enforces strict CSP, noindex, no external requests, and no unsafe sinks', () => {
+  const html = renderLinearOAuthCallback();
+  assert.ok(html.includes(`<meta http-equiv="Content-Security-Policy" content="${LINEAR_OAUTH_CALLBACK_CSP}">`));
+  assert.ok(html.includes('<meta name="robots" content="noindex, nofollow">'));
+  assert.match(html, /:root\{color-scheme:light dark/);
+  assert.match(html, /<details id="raw-code-details">/);
+  assert.doesNotMatch(html, /<details[^>]*\bopen\b/);
+  assert.match(html, /Linear authorization complete — copy the callback URL below and paste it back into HexoKit or Grid/);
+
+  assert.doesNotMatch(html, /\bsrc=|href="https?:|@import|url\(/i);
+  assert.doesNotMatch(html, /http-equiv="refresh"|location\.replace|location\.assign|location\.href\s*=|window\.open/i);
+  assert.doesNotMatch(html, /\bfetch\(|XMLHttpRequest|WebSocket|sendBeacon/);
+  assert.doesNotMatch(html, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/);
+});
+
+test('renderLinearOAuthCallback script handles success, scrubs URL after capture, and copies via clipboard', async () => {
+  const html = renderLinearOAuthCallback();
+  const script = html.match(/<script>\n([\s\S]*?)\n<\/script>/)[1];
+  const fullUrl = 'https://shll.ai/oauth/linear/callback/?code=lin_code_123&state=st_456';
+  const copied = [];
+  const dom = makeOAuthDom(fullUrl, {
+    clipboardWrite: async (text) => {
+      copied.push(text);
+    },
+  });
+
+  vm.runInNewContext(script, dom.context);
+
+  assert.deepEqual(dom.replaceStateCalls, [[{}, '', '/oauth/linear/callback/']]);
+  assert.equal(dom.context.window.location.search, '');
+  assert.equal(dom.elements.get('view-success').hidden, false);
+  assert.equal(dom.elements.get('view-error').hidden, true);
+  assert.equal(dom.elements.get('view-empty').hidden, true);
+  assert.equal(dom.elements.get('callback-url').value, fullUrl);
+  assert.equal(dom.elements.get('auth-code').value, 'lin_code_123');
+  assert.equal(dom.elements.get('auth-state').textContent, 'st_456');
+  assert.equal(dom.elements.get('state-row').hidden, false);
+
+  await dom.elements.get('callback-url').trigger('click');
+  assert.equal(dom.elements.get('callback-url').selected, true);
+
+  await dom.elements.get('copy-url').trigger('click');
+  assert.deepEqual(copied, [fullUrl]);
+  assert.equal(dom.elements.get('copy-url').textContent, 'Copied!');
+
+  await dom.elements.get('copy-code').trigger('click');
+  assert.deepEqual(copied, [fullUrl, 'lin_code_123']);
+  assert.equal(dom.elements.get('copy-code').textContent, 'Copied!');
+});
+
+test('renderLinearOAuthCallback falls back to textarea copy when navigator.clipboard is unavailable or rejects', async () => {
+  const html = renderLinearOAuthCallback();
+  const script = html.match(/<script>\n([\s\S]*?)\n<\/script>/)[1];
+  const fullUrl = 'https://shll.ai/oauth/linear/callback/?code=fallback_code';
+  const dom = makeOAuthDom(fullUrl, {
+    clipboardWrite: async () => {
+      throw new Error('clipboard denied');
+    },
+  });
+
+  vm.runInNewContext(script, dom.context);
+  await dom.elements.get('copy-url').trigger('click');
+
+  assert.deepEqual(dom.execCommands, ['copy']);
+  assert.equal(dom.appended.length, 1);
+  assert.equal(dom.appended[0].value, fullUrl);
+  assert.equal(dom.appended[0].removed, true);
+  assert.equal(dom.elements.get('copy-url').textContent, 'Copied!');
+});
+
+test('renderLinearOAuthCallback handles error responses and empty direct visits safely', () => {
+  const html = renderLinearOAuthCallback();
+  const script = html.match(/<script>\n([\s\S]*?)\n<\/script>/)[1];
+
+  const errDom = makeOAuthDom(
+    'https://shll.ai/oauth/linear/callback/?error=access_denied&error_description=User+cancelled+authorization',
+  );
+  vm.runInNewContext(script, errDom.context);
+  assert.deepEqual(errDom.replaceStateCalls, [[{}, '', '/oauth/linear/callback/']]);
+  assert.equal(errDom.elements.get('view-error').hidden, false);
+  assert.equal(errDom.elements.get('view-success').hidden, true);
+  assert.equal(errDom.elements.get('view-empty').hidden, true);
+  assert.equal(errDom.elements.get('error-code').textContent, 'access_denied');
+  assert.equal(errDom.elements.get('error-description').textContent, 'User cancelled authorization');
+  assert.equal(errDom.elements.get('error-description').hidden, false);
+
+  const errNoDescDom = makeOAuthDom('https://shll.ai/oauth/linear/callback/?error=server_error');
+  vm.runInNewContext(script, errNoDescDom.context);
+  assert.equal(errNoDescDom.elements.get('error-code').textContent, 'server_error');
+  assert.equal(errNoDescDom.elements.get('error-description').hidden, true);
+
+  const emptyDom = makeOAuthDom('https://shll.ai/oauth/linear/callback/');
+  vm.runInNewContext(script, emptyDom.context);
+  assert.deepEqual(emptyDom.replaceStateCalls, []);
+  assert.equal(emptyDom.elements.get('view-empty').hidden, false);
+  assert.equal(emptyDom.elements.get('view-success').hidden, true);
+  assert.equal(emptyDom.elements.get('view-error').hidden, true);
+});
+
+test('renderLinearOAuthCallback renders XSS payloads strictly via textContent and .value', () => {
+  const html = renderLinearOAuthCallback();
+  const script = html.match(/<script>\n([\s\S]*?)\n<\/script>/)[1];
+
+  const xssCode = '<img src=x onerror=alert(1)>';
+  const xssState = '"><script>alert(2)</script>';
+  const codeUrl = `https://shll.ai/oauth/linear/callback/?code=${encodeURIComponent(xssCode)}&state=${encodeURIComponent(xssState)}`;
+  const codeDom = makeOAuthDom(codeUrl);
+  vm.runInNewContext(script, codeDom.context);
+  assert.equal(codeDom.elements.get('auth-code').value, xssCode);
+  assert.equal(codeDom.elements.get('auth-state').textContent, xssState);
+  assert.equal(codeDom.elements.get('callback-url').value, codeUrl);
+
+  const xssErr = '<script>alert(3)</script>';
+  const xssDesc = '<svg onload=alert(4)>';
+  const errUrl = `https://shll.ai/oauth/linear/callback/?error=${encodeURIComponent(xssErr)}&error_description=${encodeURIComponent(xssDesc)}`;
+  const errDom = makeOAuthDom(errUrl);
+  vm.runInNewContext(script, errDom.context);
+  assert.equal(errDom.elements.get('error-code').textContent, xssErr);
+  assert.equal(errDom.elements.get('error-description').textContent, xssDesc);
 });
 
 const execFileAsync = promisify(execFile);
@@ -368,10 +602,11 @@ test('integration: happy path emits full site, deduplicates GitHub API, forwards
   assert.equal(res.status, 0, res.stderr);
   assert.match(res.stdout, /12 tools.*2 agent copies/);
 
-  // map.keep isolation: hexokit.com must NEVER be asked for /install, /link, or /versions.json.
+  // map.keep isolation: hexokit.com must NEVER be asked for locally owned endpoints.
   for (const forbidden of ['/install', '/link', '/versions.json']) {
     assert.ok(!hexokit.requests.includes(forbidden), `hexokit.com must not receive request for ${forbidden}`);
   }
+  assert.ok(hexokit.requests.every((reqPath) => !reqPath.startsWith('/oauth/')));
 
   // GitHub API: 11 unique repos (run-kit shares hexokit), Bearer token forwarded.
   assert.equal(gh.requests.length, 11);
@@ -387,6 +622,11 @@ test('integration: happy path emits full site, deduplicates GitHub API, forwards
   assert.match(await readFile(path.join(out, '.well-known', 'security.txt'), 'utf8'), /https:\/\/shll\.ai/);
   assert.match(await readFile(path.join(out, 'index.html'), 'utf8'), /https:\/\/hexokit\.com\//);
   assert.match(await readFile(path.join(out, '404.html'), 'utf8'), /"to":"https:\/\/hexokit\.com"/);
+
+  const callbackHtml = await readFile(path.join(out, LINEAR_OAUTH_CALLBACK_PATH), 'utf8');
+  assert.equal(callbackHtml, renderLinearOAuthCallback());
+  assert.ok(callbackHtml.includes(`<meta http-equiv="Content-Security-Policy" content="${LINEAR_OAUTH_CALLBACK_CSP}">`));
+  assert.ok(callbackHtml.includes('<meta name="robots" content="noindex, nofollow">'));
 
   const manifest = JSON.parse(await readFile(path.join(out, 'versions.json'), 'utf8'));
   assert.equal(manifest.schema, 1);
@@ -489,4 +729,6 @@ test('integration: hexokit.com outage or 302 falls back to committed floor witho
   assert.match(rootStub, /content="0; url=https:\/\/hexokit\.com\/"/);
   const guiStub = await readFile(path.join(out, 'run-kit', 'gui', 'index.html'), 'utf8');
   assert.match(guiStub, /content="0; url=https:\/\/hexokit\.com\/docs\/gui\/"/);
+  const callbackHtml = await readFile(path.join(out, LINEAR_OAUTH_CALLBACK_PATH), 'utf8');
+  assert.equal(callbackHtml, renderLinearOAuthCallback());
 });

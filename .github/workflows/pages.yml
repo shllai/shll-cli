@@ -1,10 +1,11 @@
 name: Pages
 
 # Publishes https://shll.ai directly from shllai/shll-cli:
-#   /install       — scripts/install.sh
-#   /link          — scripts/link.sh
-#   /versions.json — generated from GitHub Releases API + versions-policy.json
-#   /*             — permanent redirect stubs to https://hexokit.com/
+#   /install                — scripts/install.sh
+#   /link                   — scripts/link.sh
+#   /versions.json          — generated from GitHub Releases API + versions-policy.json
+#   /oauth/linear/callback/ — local static Linear OAuth 2.0 PKCE copy-code callback page
+#   /*                      — permanent redirect stubs to https://hexokit.com/
 on:
   push:
     branches:

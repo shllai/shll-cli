@@ -20,7 +20,7 @@ export const GITHUB_OWNER = 'shllai';
  * Paths owned and emitted locally by shllai/shll-cli. These MUST NEVER be fetched
  * from hexokit.com (even if upstream lists them in `map.keep`).
  */
-export const LOCAL_OWNED_PATHS = ['/install', '/link', '/versions.json'];
+export const LOCAL_OWNED_PATHS = ['/install', '/link', '/versions.json', '/oauth/linear/callback/'];
 
 /** Best-effort file-like agent endpoints copied from hexokit.com when available. */
 export const AGENT_ENDPOINTS = ['/llms.txt', '/llms-full.txt'];
@@ -435,3 +435,9 @@ export function renderSecurityTxt(now = new Date()) {
     '',
   ].join('\n');
 }
+
+export {
+  LINEAR_OAUTH_CALLBACK_CSP,
+  LINEAR_OAUTH_CALLBACK_PATH,
+  renderLinearOAuthCallback,
+} from './oauth-linear-callback.mjs';
