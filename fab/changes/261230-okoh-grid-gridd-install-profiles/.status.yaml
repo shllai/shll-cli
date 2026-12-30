@@ -9,8 +9,8 @@ progress:
     intake: done
     apply: done
     review: done
-    hydrate: active
-    ship: pending
+    hydrate: done
+    ship: active
     review-pr: pending
 plan:
     generated: true
@@ -33,24 +33,26 @@ stage_metrics:
     intake: {started_at: "2026-12-30T14:27:56Z", driver: fab-new, iterations: 1, completed_at: "2026-12-30T14:36:31Z", first_started_at: "2026-12-30T14:27:56Z", active_s: 223}
     apply: {started_at: "2026-12-30T15:12:22Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T15:16:43Z", first_started_at: "2026-12-30T14:36:31Z", active_s: 1829}
     review: {started_at: "2026-12-30T15:16:43Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-30T15:18:50Z", first_started_at: "2026-12-30T15:02:39Z", active_s: 709}
-    hydrate: {started_at: "2026-12-30T15:18:50Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T15:18:50Z"}
+    hydrate: {started_at: "2026-12-30T15:18:50Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-30T15:21:31Z", first_started_at: "2026-12-30T15:18:50Z", active_s: 161}
+    ship: {started_at: "2026-12-30T15:21:31Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-30T15:21:31Z"}
 prs: []
 base_branch: main
 change_type_source: explicit
 true_impact:
-    added: 4860
-    deleted: 249
-    net: 4611
+    added: 5036
+    deleted: 257
+    net: 4779
     excluding:
-        added: 4199
-        deleted: 243
-        net: 3956
+        added: 4352
+        deleted: 251
+        net: 4101
     tests:
-        added: 2113
+        added: 2247
         deleted: 12
-        net: 2101
-    computed_at: "2026-12-30T15:16:44Z"
-    computed_at_stage: apply
+        net: 2235
+    computed_at: "2026-12-30T15:21:32Z"
+    computed_at_stage: hydrate
+summary: Grid/gridd matched pair, direct grid-desktop installer, and independent install/update/uninstall/doctor profiles
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-30T15:18:50Z
+last_updated: 2026-12-30T15:21:32Z

@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "`internal/releases` — isolated direct GitHub Release engine: managed layout (`SHLL_HOME`/XDG), `/releases/latest` redirects (`LatestTag`), fail-closed SHA256 verification, pure-Go tar.gz extraction, atomic swaps, concurrency-4 pool, and `tmux`/`gmux`/`grid` specs."
+description: "`internal/releases` — isolated direct GitHub Release engine: managed layout (`SHLL_HOME`/XDG), `/releases/latest` redirects (`LatestTag`), fail-closed SHA256 verification, pure-Go tar.gz extraction, atomic swaps, concurrency-4 pool, and `tmux`/`gmux`/`grid`/`grid-desktop` specs."
 ---
 # internal/releases
 
 **Domain**: internal
 
-Direct GitHub Release installation engine in `src/internal/releases/` (`layout.go`, `extract.go`, `releases.go`, `tmux.go`, `gmux.go`, `grid.go`). Isolates all direct-download `net/http` usage out of `src/cmd/shll/` (Constitution I / `TestCmdShllNoNetHTTP`) and derives installed state directly from on-disk symlinks with zero database or state cache (Constitution II).
+Direct GitHub Release installation engine in `src/internal/releases/` (`layout.go`, `extract.go`, `releases.go`, `tmux.go`, `gmux.go`, `grid.go`, `grid_desktop.go`). Isolates all direct-download `net/http` usage out of `src/cmd/shll/` (Constitution I / `TestCmdShllNoNetHTTP`) and derives installed state directly from on-disk symlinks and platform bundle paths with zero database or state cache (Constitution II).
 
 ## Managed layout (`layout.go`)
 
@@ -16,7 +16,7 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
   - `libexec/<tool>/<version>/` — extracted release bundle (`ToolVersionDir`, preserving multi-file bundles such as `tu`'s `vendor/` and `tu.default.conf`).
   - `libexec/<tool>/current` — relative symlink pointing to `<version>`.
 - **Installed state**: `InstalledVersion(home, tool, primaryBin)` reads `libexec/<tool>/current` via `os.Readlink`, validates the version directory name, and verifies `primaryBin` exists inside it.
-- **Atomic swap & cleanup**: `StagingDir` creates a `.staging-*` temp directory inside `libexec/<tool>/` (same filesystem as `current`, guaranteeing atomic `os.Rename` with zero `EXDEV`). `AtomicSwap` moves the staging dir to `ToolVersionDir`, atomically flips `libexec/<tool>/current` and every `bin/<cmd>` symlink via temp-symlink + `os.Rename`, and prunes older version directories. `RemoveManagedTool` removes `bin/` symlinks pointing into `libexec/<tool>/` and removes `libexec/<tool>/`; `RemoveEmptyManagedDirs` prunes empty `bin/`, `libexec/`, and `<home>` directories.
+- **Atomic swap & cleanup**: `StagingDir` creates a `.staging-*` temp directory inside `libexec/<tool>/` (same filesystem as `current`, guaranteeing atomic `os.Rename` with zero `EXDEV`). `AtomicSwap` moves the staging dir to `ToolVersionDir`, atomically flips `libexec/<tool>/current` and every `bin/<cmd>` symlink via `atomicSymlinkFn` (temp-symlink + `os.Rename`), rolls back `backupDir` or the prior `current` target on any symlink failure before pruning, and defers `pruneOldVersions` plus `pruneStaleTmpLinks` (`.tmp-<link>-*` in `bin/`) until all symlinks succeed. `RemoveManagedSymlink(home, tool, linkName)` removes a single managed `bin/<linkName>` symlink pointing into `libexec/<tool>/` while preserving foreign files/links; `RemoveManagedTool` delegates to it for every declared symlink and removes `libexec/<tool>/`; `RemoveEmptyManagedDirs` prunes empty `bin/`, `libexec/`, and `<home>` directories.
 
 ## Safe tarball extraction (`extract.go`)
 
@@ -32,7 +32,7 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 - **Redirect-only resolution (`LatestTag`, `ResolveRelease`, `ResolveAll`)**:
   - `LatestTag(ctx, repo)` sends `GET <downloadBaseURL>/shllai/<repo>/releases/latest` (`githubOwner = "shllai"`) with `CheckRedirect` returning `http.ErrUseLastResponse` and `User-Agent: shll` (zero GitHub REST API quota). Strictly requires a `3xx` status (`301`, `302`, `303`, `307`, `308`) with a same-host HTTP(S) `Location` header (resolved relative to the current request URL via `ResolveReference`). When `Location`'s path contains `/releases/tag/`, it treats the hop as terminal and extracts `<tag>` (non-empty, no whitespace padding, no `/`) without fetching the HTML release page. When a `3xx` `Location` points elsewhere on the same host (such as a GitHub repo-transfer or rename redirect to another `/releases/latest` URL), it follows up to `maxRedirectHops = 3` same-host redirects before failing closed. Rejects non-`3xx` responses, missing/unparseable `Location`, cross-host redirects, non-HTTP(S) schemes, malformed `/releases/tag/` paths, and hop-limit exhaustion with an error wrapping `ErrReleaseUnavailable` (6sn4).
   - `ResolveRelease(ctx, spec)` builds direct download URLs (`<downloadBaseURL>/shllai/<repo>/releases/download/<tag>/...`) immediately for pinned specs (`spec.Tag != ""`) and resolves unpinned specs exclusively via `LatestTag(ctx, spec.Repo)` (zero GitHub REST API quota), stripping a single leading `v` from `<tag>` for `{version}` filename substitution and failing loudly with `ErrReleaseUnavailable` on error. `PlatformVersionTarball(pattern, version)` substitutes `{version}`, `{os}`, and `{arch}` (while `PlatformTarball` substitutes `{os}` and `{arch}`).
-- **Fail-closed SHA256 verification (`VerifyAndInstall`)**: fetches `checksums.txt` (falling back to `SHA256SUMS`) from the release download URL. Missing digests, malformed lines, or constant-time digest mismatches fail closed without touching `libexec/` or `bin/` (checksum mismatches are never retried).
+- **Fail-closed SHA256 verification (`VerifyAndInstall`, `resolveExpectedSHA256FromURLs`)**: `ToolSpec` supports `OptionalBinaries` (chmod `0755` if present), `OptionalSymlinks` (linked when `TargetBin` exists in staging), and `ValidateStaging` (post-extract hook before `AtomicSwap`). `resolveExpectedSHA256FromURLs(ctx, assetName, urls)` fetches candidate checksum manifests (`checksums.txt`, `SHA256SUMS`, or asset-specific checksums) using `http.StatusOK` and `path.Base`. Missing digests, malformed lines, or constant-time digest mismatches fail closed without touching `libexec/` or `bin/` (checksum mismatches are never retried).
 - **Timeouts & retries**: custom `http.Transport` enforces 30s dial/TLS/response-header timeouts; redirect/checksum fetches use 30s per-attempt timeouts; tarball downloads use 5m per-attempt body timeouts. Transient network errors, HTTP 429, and HTTP 5xx retry up to 3 times with exponential backoff (`500ms`, `1s`, `2s`); non-retryable responses (such as 404 or 200 on `/releases/latest`) never retry.
 - **Worker pool**: `ResolveAll` and `InstallAll` execute with bounded concurrency (`defaultConcurrency = 4`) and return results indexed in deterministic input order.
 - **Test seams**: `SetTransportForTest(dlBase, client, sleep)` and `SetPlatformForTest(goos, goarch)`.
@@ -52,11 +52,36 @@ Direct GitHub Release installation engine in `src/internal/releases/` (`layout.g
 
 ## Managed `grid` (`grid.go`)
 
-- Constants: `GridBinaryName = "grid"`, `GridRepo = "grid"`, `GridTarballPattern = "grid-{version}-{os}-{arch}.tar.gz"` (leading `v` omitted in filenames), `GridSourceSystem = TmuxSourceSystem`, and `GridSourceManaged = TmuxSourceManaged`.
-- `GridSpec()` returns the `ToolSpec` targeting `shllai/grid` `/releases/latest` (`Tag: ""`) across `darwin/{amd64,arm64}` and `linux/{amd64,arm64}`, declaring root binary `grid` and symlink `bin/grid` pointing to `../libexec/grid/current/grid` (isolated from stable `hexokit`'s `bin/{hexokit,xk,rk,run-kit}` symlinks).
-- `GridInstalled(home)` verifies `<home>/libexec/grid/current` resolves to a valid `<ver>`, `<home>/libexec/grid/<ver>/grid` exists as a regular file, and `<home>/bin/grid` resolves to that exact managed file via `os.SameFile`.
+- Constants: `GridBinaryName = "grid"`, `GriddBinaryName = "gridd"`, `GridDesktopName = "grid-desktop"`, `GridRepo = "grid"`, `GridTarballPattern = "grid-{version}-{os}-{arch}.tar.gz"` (leading `v` omitted in filenames), `GridCodeBridgeDir = "code-bridge"`, `GridCodeBridgeVSIX = "code-bridge/grid-code-bridge.vsix"`, `GridCodeBridgeVersion = "code-bridge/VERSION"`, `GridSourceSystem = TmuxSourceSystem`, and `GridSourceManaged = TmuxSourceManaged`.
+- Profile specs:
+  - `GridClientSpec()` (also returned by `GridSpec()`): requires root `grid`, chmods optional `gridd` when present, and symlinks only `bin/grid -> ../libexec/grid/current/grid` (compatible with both matched-pair and single-binary archives).
+  - `GridServerSpec()`: requires both `grid` and `gridd` at archive root, validates `code-bridge/` completeness via `validateCodeBridgeStaging` (when `code-bridge/` is present, both `grid-code-bridge.vsix` and `VERSION` must be non-empty regular files), and symlinks both `bin/grid` and `bin/gridd` to `../libexec/grid/current/{grid,gridd}` (failing closed on `grid`-only archives).
+  - `GridAutoSpec(requireGridd bool)`: returns `GridServerSpec()` when `requireGridd` is true, else uses `OptionalBinaries`/`OptionalSymlinks` + `validateCodeBridgeStaging` so matched-pair archives auto-link `bin/gridd` while `grid`-only archives install `bin/grid` cleanly.
+- Stateless helpers:
+  - `GridInstalled(home)` verifies `<home>/libexec/grid/current` resolves to a valid `<ver>`, `grid` exists as a regular file, and `<home>/bin/grid` resolves via `os.SameFile`.
+  - `GriddInstalled(home)` verifies `GridInstalled(home)` at `<ver>`, `gridd` exists as a regular file under `<ver>`, and `<home>/bin/gridd` resolves via `os.SameFile` (proving host-pair alignment).
+  - `GriddLinkPresent(home)` checks `<home>/bin/gridd` via `os.Lstat` (catching dangling or misaligned links).
+  - `GridCodeBridgeInstalled(home, ver)` checks that both `code-bridge/grid-code-bridge.vsix` and `code-bridge/VERSION` exist as non-empty regular files under `<home>/libexec/grid/<ver>/`.
+  - `LinkGriddAtCurrent(home)` atomically links `<home>/bin/gridd -> ../libexec/grid/current/gridd` when `libexec/grid/current` already holds a verified `<ver>` containing `gridd`.
+
+## Packaged `grid-desktop` (`grid_desktop.go`)
+
+- `GridDesktopAssetName(version)` maps `(goos, goarch)` to `grid-desktop-{version}-arm64.dmg` (`darwin/arm64`), `grid-desktop-{version}-x64.dmg` (`darwin/amd64`), `grid-desktop-{version}-x86_64.AppImage` (`linux/amd64`), or `grid-desktop-{version}-arm64.AppImage` (`linux/arm64`), returning `ErrDesktopUnsupportedOS` on unsupported platforms.
+- `CheckGridDesktopPrereq(env)` returns `nil` on macOS and requires `DISPLAY`, `WAYLAND_DISPLAY`, or `XDG_CURRENT_DESKTOP` on Linux (returning `ErrDesktopHeadlessLinux` when all are unset).
+- `ResolveGridDesktop(ctx)` resolves `LatestTag(ctx, GridRepo)` redirects and constructs `AssetURL` plus `ChecksumsURLs` (`checksums.txt`, `SHA256SUMS`, `grid-desktop-checksums.txt`).
+- `InstallGridDesktop(ctx, env, home, resolved)` verifies prerequisites, resolves SHA256 via `resolveExpectedSHA256FromURLs`, downloads and verifies fail-closed before touching installed files:
+  - Linux: stages `grid-desktop.AppImage` (`0755`) and swaps into `<home>/libexec/grid-desktop/<ver>/` + `current` + `<home>/bin/grid-desktop`.
+  - macOS: mounts the verified `.dmg`, verifies `codesign --verify --deep --strict`, copies via `ditto`, and atomically swaps `<desktopAppDir>/Grid.app` (detaching in `defer`), all executed via the injectable `DesktopRunner` seam backed by `proc.RunCaptured`.
+- `GridDesktopInstalled(home)` derives version statelessly from `libexec/grid-desktop/current` + `bin/grid-desktop` (Linux) or `<desktopAppDir>/Grid.app/Contents/Info.plist` `CFBundleShortVersionString` (macOS). `GridDesktopPath(home)` returns the platform path; `RemoveGridDesktop(home)` removes the managed desktop install without touching `grid`, `gridd`, or `gmux`.
 
 ## Design Decisions
+
+### Fail-Closed SHA256 Verification for `grid-desktop` Assets
+
+**Decision**: Resolve `grid-desktop` via `LatestTag(ctx, "grid")` redirects and verify downloaded `.dmg` / `.AppImage` files fail-closed against `checksums.txt` / `SHA256SUMS` / `grid-desktop-checksums.txt` through `resolveExpectedSHA256FromURLs`.
+**Why**: Preserves zero GitHub REST API quota and enforces the same fail-closed verification bar as every other asset in `internal/releases` (especially on Linux where no `codesign` gate exists).
+**Rejected**: Skipping SHA256 verification on desktop assets or adding GitHub REST API calls (60 req/hr unauthenticated rate limit).
+*Introduced by*: 261230-okoh-grid-gridd-install-profiles
 
 ### Bounded same-host redirect following in `releases.LatestTag()`
 
