@@ -43,3 +43,4 @@
 {"action":"end","cli":"pi","duration_s":118,"effort":"high","event":"dispatch","kind":"reuse","model":"google-vertex/gemini-4-hydrogen","run":"4ba673a6","rung":"pane","stage":"hydrate","state":"done","ts":"2026-12-30T15:21:17Z"}
 {"action":"exit","driver":"fab-fff","duration_s":161,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-30T15:21:31Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-30T15:21:31Z"}
+{"action":"exit","driver":"git-pr","duration_s":207,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-30T15:24:58Z"}
