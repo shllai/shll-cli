@@ -10,11 +10,11 @@ shll composes operations that span every per-tool CLI (hexokit, grid, fab-kit, g
 so you have one entry point for cross-toolkit concerns.
 
 Subcommands:
-  shll doctor                 verify every shll tool, tmux >= 3.8, and gmux are installed, runnable, and wired (read-only)
-  shll install                install every shll tool that isn't already installed (direct GitHub Releases, plus managed shllai/tmux and shllai/gmux)
-  shll update                 install missing tools and upgrade shll + the toolkit from GitHub Releases
+  shll doctor [profile]       verify every shll tool (or a Grid profile: grid, gridd, grid-desktop, grid --all) is healthy (read-only)
+  shll install [profile]      install the toolkit, or a standalone Grid profile (grid, gridd, grid-desktop, grid --all)
+  shll update [tool...]       install missing tools and upgrade shll + the toolkit (or a Grid profile) from GitHub Releases
   shll check-updates          check which shll tools have updates available (read-only)
-  shll uninstall              remove the managed toolkit (and any legacy Homebrew formulas), including shll
+  shll uninstall [profile]    remove the managed toolkit (or a Grid profile with dependency retention)
   shll changelog              show release notes for shll tools (what an update would bring)
   shll shell-init <shell>     emit a single eval-safe shell-init blob for all installed tools
   shll setup [shell|agent]    wire this machine: rc-file shell integration + agent-harness skills (idempotent)

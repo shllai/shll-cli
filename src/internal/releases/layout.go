@@ -32,7 +32,10 @@ const (
 	dirPerm = 0o755
 )
 
-var symlinkSeq atomic.Uint64
+var (
+	symlinkSeq      atomic.Uint64
+	atomicSymlinkFn = atomicSymlink
+)
 
 // SymlinkSpec describes one user-facing symlink inside <shll-home>/bin/ pointing
 // into ../libexec/<tool>/current/<TargetBin>.
@@ -186,7 +189,10 @@ func AtomicSwap(home, tool, version, stagingDir string, symlinks []SymlinkSpec) 
 	}
 
 	curLink := ToolCurrentLink(home, tool)
-	if err := atomicSymlink(ver, curLink); err != nil {
+	prevCurTarget, prevCurErr := os.Readlink(curLink)
+
+	if err := atomicSymlinkFn(ver, curLink); err != nil {
+		rollbackVersionDir(stagingDir, versionDir, backupDir)
 		return fmt.Errorf("flip current symlink for %s: %w", tool, err)
 	}
 
@@ -196,13 +202,30 @@ func AtomicSwap(home, tool, version, stagingDir string, symlinks []SymlinkSpec) 
 		}
 		relTarget := filepath.ToSlash(filepath.Join("..", dirLibexec, tool, linkCurrent, s.TargetBin))
 		linkPath := filepath.Join(binDir, s.LinkName)
-		if err := atomicSymlink(relTarget, linkPath); err != nil {
+		if err := atomicSymlinkFn(relTarget, linkPath); err != nil {
+			if prevCurErr == nil && prevCurTarget != "" && prevCurTarget != ver {
+				_ = atomicSymlink(prevCurTarget, curLink)
+				rollbackVersionDir(stagingDir, versionDir, backupDir)
+			} else if backupDir != "" {
+				_ = atomicSymlink(ver, curLink)
+				rollbackVersionDir(stagingDir, versionDir, backupDir)
+			}
 			return fmt.Errorf("link %s: %w", s.LinkName, err)
 		}
 	}
 
 	pruneOldVersions(toolDir, ver)
+	pruneStaleTmpLinks(binDir, symlinks)
 	return nil
+}
+
+func rollbackVersionDir(stagingDir, versionDir, backupDir string) {
+	if backupDir != "" {
+		_ = os.Rename(versionDir, stagingDir)
+		_ = os.Rename(backupDir, versionDir)
+		return
+	}
+	_ = os.Rename(versionDir, stagingDir)
 }
 
 // atomicSymlink creates a temporary symlink next to linkPath and renames it over
@@ -237,24 +260,64 @@ func pruneOldVersions(toolDir, activeVer string) {
 	}
 }
 
+// pruneStaleTmpLinks removes leftover `.tmp-<link>-*` files in binDir from
+// previously interrupted atomicSymlink operations for any link in symlinks.
+func pruneStaleTmpLinks(binDir string, symlinks []SymlinkSpec) {
+	if len(symlinks) == 0 {
+		return
+	}
+	prefixes := make([]string, 0, len(symlinks))
+	for _, s := range symlinks {
+		if s.LinkName != "" {
+			prefixes = append(prefixes, ".tmp-"+s.LinkName+"-")
+		}
+	}
+	if len(prefixes) == 0 {
+		return
+	}
+	entries, err := os.ReadDir(binDir)
+	if err != nil {
+		return
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		for _, p := range prefixes {
+			if strings.HasPrefix(name, p) {
+				_ = os.Remove(filepath.Join(binDir, name))
+				break
+			}
+		}
+	}
+}
+
+// RemoveManagedSymlink removes <home>/bin/<linkName> only if it is a symlink
+// whose target points into libexec/<tool>/. Missing symlinks and foreign
+// binaries/symlinks are left untouched.
+func RemoveManagedSymlink(home, tool, linkName string) error {
+	if home == "" || tool == "" || linkName == "" {
+		return nil
+	}
+	linkPath := filepath.Join(BinDir(home), linkName)
+	target, err := os.Readlink(linkPath)
+	if err != nil {
+		return nil
+	}
+	marker := filepath.ToSlash(filepath.Join(dirLibexec, tool)) + "/"
+	if !strings.Contains(filepath.ToSlash(target), marker) {
+		return nil
+	}
+	if err := os.Remove(linkPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", linkPath, err)
+	}
+	return nil
+}
+
 // RemoveManagedTool removes <home>/bin/<name> symlinks that point into
 // libexec/<tool>/ and removes <home>/libexec/<tool>/.
 func RemoveManagedTool(home, tool string, binNames []string) error {
-	binDir := BinDir(home)
-	marker := filepath.ToSlash(filepath.Join(dirLibexec, tool)) + "/"
 	for _, name := range binNames {
-		if name == "" {
-			continue
-		}
-		linkPath := filepath.Join(binDir, name)
-		target, err := os.Readlink(linkPath)
-		if err != nil {
-			continue
-		}
-		if strings.Contains(filepath.ToSlash(target), marker) {
-			if err := os.Remove(linkPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("remove %s: %w", linkPath, err)
-			}
+		if err := RemoveManagedSymlink(home, tool, name); err != nil {
+			return err
 		}
 	}
 	toolDir := ToolLibexecDir(home, tool)

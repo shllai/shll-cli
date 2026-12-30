@@ -539,3 +539,92 @@ func TestRunPostUpdateHook_GridIsolated(t *testing.T) {
 		}
 	})
 }
+
+func TestProbeGridStatus_GriddAlignmentAndCodeBridge(t *testing.T) {
+	t.Run("matched pair with code-bridge reports aligned, managed, and shadowed", func(t *testing.T) {
+		home := t.TempDir()
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+			releases.GridBinaryName:                   "grid-0.2.0",
+			releases.GriddBinaryName:                  "gridd-0.2.0",
+			releases.GridCodeBridgeVSIX:               "vsix",
+			releases.GridCodeBridgeVersion:            "0.2.0\n",
+		}, releases.GridServerSpec().Symlinks)
+
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			if name == releases.GriddBinaryName {
+				return "/usr/local/bin/gridd"
+			}
+			return ""
+		}
+
+		gridBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		griddBin := filepath.Join(releases.BinDir(home), releases.GriddBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v0.2.0\n")}
+			}
+			if req.Name == griddBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gridd version v0.2.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeGridStatus(context.Background(), home)
+		if !st.GriddPresent || !st.GriddManaged || !st.GriddLinkValid || !st.GriddAligned || !st.GriddVersionOK || st.GriddVersion != "v0.2.0" || !st.CodeBridgePresent || st.GriddShadowedBy != "/usr/local/bin/gridd" {
+			t.Fatalf("matched pair gridStatus = %+v", st)
+		}
+	})
+
+	t.Run("misaligned bin/gridd symlink reports GriddPresent=true GriddAligned=false", func(t *testing.T) {
+		home := t.TempDir()
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+			releases.GridBinaryName: "grid-0.2.0",
+		}, releases.GridClientSpec().Symlinks)
+		if err := os.Symlink("../libexec/grid/0.1.0/gridd", filepath.Join(releases.BinDir(home), releases.GriddBinaryName)); err != nil {
+			t.Fatal(err)
+		}
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		gridBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v0.2.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		st := probeGridStatus(context.Background(), home)
+		if !st.GriddPresent || st.GriddAligned || st.GriddLinkValid || st.GriddManaged {
+			t.Fatalf("misaligned gridd status = %+v", st)
+		}
+	})
+}
+
+func TestProbeGridDesktopStatus(t *testing.T) {
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+	home := t.TempDir()
+
+	// Headless absent -> RefusalNote set.
+	st := probeGridDesktopStatus(func(string) string { return "" }, home)
+	if st.Installed || st.RefusalNote == "" {
+		t.Fatalf("headless absent = %+v", st)
+	}
+
+	// Graphical installed -> Installed=true, Managed=true, Version=v0.2.0.
+	seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+		releases.GridDesktopAppImageBin: "appimage",
+	}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+	st = probeGridDesktopStatus(func(k string) string {
+		if k == "DISPLAY" {
+			return ":0"
+		}
+		return ""
+	}, home)
+	if !st.Installed || !st.Managed || st.Version != "v0.2.0" || st.Source != releases.GridSourceManaged {
+		t.Fatalf("installed gridDesktopStatus = %+v", st)
+	}
+}

@@ -314,9 +314,28 @@ func TestUninstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
 			if code := translateExit(cmd.Execute()); code != 1 {
 				t.Fatalf("exit code = %d, want 1", code)
 			}
-			const want = "shll uninstall: tool names are no longer accepted — the toolkit is removed as a whole; run 'shll uninstall'\n"
+			want := uninstallToolNamesRejected + "\n"
 			if got := stderr.String(); got != want || stdout.Len() != 0 {
 				t.Errorf("stdout = %q, stderr = %q, want empty stdout and %q", &stdout, got, want)
+			}
+			if calls := f.recordedCalls(); len(calls) != 0 {
+				t.Errorf("calls = %+v, want no subprocesses", calls)
+			}
+		})
+	}
+
+	for _, args := range [][]string{{"--all"}, {"gridd", "--all"}, {"grid-desktop", "--all"}, {"grid", "hop", "--all"}} {
+		t.Run("all-misuse-"+strings.Join(args, "_"), func(t *testing.T) {
+			f := &fakeRunner{}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			cmd := newRootCmd()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"uninstall", "--yes"}, args...))
+			if code := translateExit(cmd.Execute()); code != usageExitCode {
+				t.Fatalf("args=%v: exit code = %d, want %d", args, code, usageExitCode)
 			}
 			if calls := f.recordedCalls(); len(calls) != 0 {
 				t.Errorf("calls = %+v, want no subprocesses", calls)
@@ -763,8 +782,8 @@ func TestUninstall_DirectRemovesManagedGmuxAndGridWithoutLegacyRemoval(t *testin
 		}
 	})
 
-	t.Run("rejects all positional args including grid, gmux, and legacy canary names", func(t *testing.T) {
-		for _, args := range [][]string{{"grid"}, {"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"hop"}} {
+	t.Run("rejects non-grid positional args including gmux and legacy canary names", func(t *testing.T) {
+		for _, args := range [][]string{{"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"hop"}} {
 			f := &fakeRunner{}
 			installFakeRunner(t, f)
 
@@ -776,6 +795,106 @@ func TestUninstall_DirectRemovesManagedGmuxAndGridWithoutLegacyRemoval(t *testin
 			if len(f.recordedCalls()) != 0 {
 				t.Errorf("args=%v: expected zero subprocess calls, got %+v", args, f.recordedCalls())
 			}
+		}
+	})
+}
+
+func TestUninstall_GridProfilesAndRetention(t *testing.T) {
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+
+	seedFullGrid := func(t *testing.T, home string) {
+		t.Helper()
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+			releases.GridBinaryName:  "grid-0.2.0",
+			releases.GriddBinaryName: "gridd-0.2.0",
+		}, releases.GridServerSpec().Symlinks)
+		seedManagedGmux(t, home, testGmuxVersion)
+		seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+			releases.GridDesktopAppImageBin: "appimage",
+		}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+	}
+
+	t.Run("uninstall grid retains when gridd is present", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		seedFullGrid(t, home)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{yes: true}, []string{"grid"}); err != nil {
+			t.Fatalf("err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "retained grid") {
+			t.Errorf("expected retention note:\n%s", stdout.String())
+		}
+		if _, ok := releases.GridInstalled(home); !ok {
+			t.Fatal("grid should be retained while gridd is installed")
+		}
+	})
+
+	t.Run("uninstall gridd removes bin/gridd, retains grid CLI, and retains gmux when toolkit installed", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		seedFullGrid(t, home)
+		hkTool, _ := rosterTool("hexokit")
+		seedDirectInstall(t, home, "hexokit", "3.10.0", map[string]string{"hexokit": "hk"}, hkTool.releaseSpec().Symlinks)
+
+		// Non-TTY without --yes refuses.
+		var stdout, stderr bytes.Buffer
+		err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{}, []string{"gridd"})
+		if !errors.Is(err, errSilent) || !strings.Contains(stderr.String(), uninstallNoTTYHint) {
+			t.Fatalf("non-TTY without --yes = %v stderr=%q", err, stderr.String())
+		}
+
+		// Dry-run leaves bin/gridd untouched.
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{dryRun: true}, []string{"gridd"}); err != nil {
+			t.Fatalf("dry-run err = %v", err)
+		}
+		if !releases.GriddLinkPresent(home) {
+			t.Fatal("dry-run removed bin/gridd")
+		}
+
+		// Live --yes removes bin/gridd, keeps grid CLI and gmux (hexokit present).
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{yes: true}, []string{"gridd"}); err != nil {
+			t.Fatalf("gridd uninstall err = %v, stderr=%s", err, stderr.String())
+		}
+		if releases.GriddLinkPresent(home) {
+			t.Fatal("bin/gridd should be removed")
+		}
+		if _, ok := releases.GridInstalled(home); !ok {
+			t.Fatal("grid CLI should be retained after uninstall gridd")
+		}
+		if _, ok := releases.GmuxInstalled(home); !ok {
+			t.Fatal("gmux should be retained when hexokit is installed")
+		}
+		if !strings.Contains(stdout.String(), "retained grid CLI") || !strings.Contains(stdout.String(), "retained gmux") {
+			t.Errorf("expected retention notes:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("uninstall grid --all removes all grid components and gmux when no toolkit installed", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		seedFullGrid(t, home)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{yes: true, all: true}, []string{"grid"}); err != nil {
+			t.Fatalf("uninstall grid --all err = %v, stderr=%s", err, stderr.String())
+		}
+		if _, ok := releases.GridInstalled(home); ok {
+			t.Fatal("grid should be removed")
+		}
+		if releases.GriddLinkPresent(home) {
+			t.Fatal("gridd should be removed")
+		}
+		if _, ok := releases.GmuxInstalled(home); ok {
+			t.Fatal("gmux should be removed when no unrelated toolkit is installed")
+		}
+		if _, ok := releases.GridDesktopInstalled(home); ok {
+			t.Fatal("grid-desktop should be removed")
 		}
 	})
 }

@@ -497,7 +497,7 @@ func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
 }
 
 func TestInstall_RejectsPositionalArgs(t *testing.T) {
-	for _, args := range [][]string{{"hop", "wt"}, {"shll"}, {"rk-desktop"}, {"grid"}, {"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"unknown"}} {
+	for _, args := range [][]string{{"hop", "wt"}, {"shll"}, {"rk-desktop"}, {"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"unknown"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			f := &fakeRunner{}
 			installFakeRunner(t, f)
@@ -512,6 +512,25 @@ func TestInstall_RejectsPositionalArgs(t *testing.T) {
 			}
 			if !strings.Contains(stderr.String(), installToolNamesRejected) || stdout.Len() != 0 {
 				t.Errorf("stdout = %q, stderr = %q", &stdout, &stderr)
+			}
+			if len(f.recordedCalls()) != 0 {
+				t.Errorf("unexpected subprocess calls: %+v", f.recordedCalls())
+			}
+		})
+	}
+
+	for _, args := range [][]string{{"--all"}, {"gridd", "--all"}, {"grid-desktop", "--all"}, {"grid", "hop", "--all"}} {
+		t.Run("all-misuse-"+strings.Join(args, "_"), func(t *testing.T) {
+			f := &fakeRunner{}
+			installFakeRunner(t, f)
+
+			var stdout, stderr bytes.Buffer
+			cmd := newRootCmd()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"install"}, args...))
+			if code := translateExit(cmd.Execute()); code != usageExitCode {
+				t.Fatalf("args=%v: exit code = %d, want %d", args, code, usageExitCode)
 			}
 			if len(f.recordedCalls()) != 0 {
 				t.Errorf("unexpected subprocess calls: %+v", f.recordedCalls())
@@ -995,6 +1014,94 @@ func TestInstall_ProvisionsGridAndGmuxOnExistingInstallAndPreservesLegacy(t *tes
 		}
 		if !strings.Contains(stderr.String(), "shll install: grid:") {
 			t.Errorf("expected grid error on stderr:\n%s", stderr.String())
+		}
+	})
+}
+
+func TestInstall_GridProfilesAndWholeSuiteAutoAdoption(t *testing.T) {
+	t.Run("bare whole-suite auto-links gridd when archive ships matched pair", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["grid"] = fakeAssetSpec{
+			version: "0.2.0",
+			files: map[string]string{
+				"grid":                         "grid-0.2.0",
+				"gridd":                        "gridd-0.2.0",
+				releases.GridCodeBridgeVSIX:    "vsix",
+				releases.GridCodeBridgeVersion: "0.2.0\n",
+			},
+		}
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("runInstall err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if !releases.GridCodeBridgeInstalled(home, "0.2.0") {
+			t.Fatal("code-bridge not installed")
+		}
+	})
+
+	t.Run("shll install grid dry-run and live client isolation", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["grid"] = fakeAssetSpec{
+			version: "0.2.0",
+			files: map[string]string{
+				"grid":                         "grid-0.2.0",
+				"gridd":                        "gridd-0.2.0",
+				releases.GridCodeBridgeVSIX:    "vsix",
+				releases.GridCodeBridgeVersion: "0.2.0\n",
+			},
+		}
+		startReleaseServer(t, assets, nil, "")
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstallWithOptions(context.Background(), env, &stdout, &stderr, installOptions{dryRun: true}, []string{"grid"}); err != nil {
+			t.Fatalf("dry-run err = %v", err)
+		}
+		if !strings.Contains(stdout.String(), "grid-<latest>-linux-amd64.tar.gz") {
+			t.Errorf("dry-run preview unexpected:\n%s", stdout.String())
+		}
+		if _, err := os.Stat(home); !errors.Is(err, os.ErrNotExist) {
+			// installWiredEnvDir creates shll-home/env; check libexec/grid does not exist.
+			if _, gerr := os.Stat(releases.ToolLibexecDir(home, "grid")); !errors.Is(gerr, os.ErrNotExist) {
+				t.Fatal("dry-run created libexec/grid")
+			}
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runInstallWithOptions(context.Background(), env, &stdout, &stderr, installOptions{noShellSetup: true, noAgentSetup: true}, []string{"grid"}); err != nil {
+			t.Fatalf("install grid err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GridInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GridInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if releases.GriddLinkPresent(home) {
+			t.Fatal("shll install grid must not create bin/gridd")
+		}
+		if _, ok := releases.GmuxInstalled(home); ok {
+			t.Fatal("shll install grid must not install gmux")
+		}
+		if _, ok := releases.InstalledVersion(home, "tmux", "tmux"); ok {
+			t.Fatal("shll install grid must not install tmux")
 		}
 	})
 }

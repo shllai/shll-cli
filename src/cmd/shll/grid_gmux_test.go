@@ -323,7 +323,7 @@ func TestUpdate_GridAndGmuxDefaultProvisioningAndTargetedCommands(t *testing.T) 
 		}
 	})
 
-	t.Run("targeted update grid upgrades grid and provisions missing gmux isolated from stable hexokit", func(t *testing.T) {
+	t.Run("targeted update grid upgrades grid client without pulling in gmux or gridd", func(t *testing.T) {
 		assets := defaultDirectAssets()
 		assets["grid"] = fakeAssetSpec{version: "0.2.0", files: map[string]string{"grid": "grid-0.2.0"}}
 		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
@@ -372,8 +372,11 @@ func TestUpdate_GridAndGmuxDefaultProvisioningAndTargetedCommands(t *testing.T) 
 		if ver, ok := releases.GridInstalled(home); !ok || ver != "0.2.0" {
 			t.Fatalf("GridInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
 		}
-		if ver, ok := releases.GmuxInstalled(home); !ok || ver != testGmuxVersion {
-			t.Fatalf("GmuxInstalled = (%q, %v), want (%q, true)", ver, ok, testGmuxVersion)
+		if _, ok := releases.GmuxInstalled(home); ok {
+			t.Fatalf("client-only update grid must not pull in gmux")
+		}
+		if releases.GriddLinkPresent(home) {
+			t.Fatalf("client-only update grid must not create bin/gridd")
 		}
 		if !invocationsContain(f.recordedCalls(), gridBin, "update", "--post-swap") {
 			t.Errorf("expected grid post-swap hook, calls: %+v", f.recordedCalls())
@@ -384,6 +387,76 @@ func TestUpdate_GridAndGmuxDefaultProvisioningAndTargetedCommands(t *testing.T) 
 		for _, c := range f.recordedCalls() {
 			if filepath.Base(c.Name) == hexokitToolName || filepath.Base(c.Name) == "tmux" || c.Name == brewBinary {
 				t.Errorf("targeted grid update must not invoke hexokit/tmux/brew: %+v", c)
+			}
+		}
+	})
+
+	t.Run("targeted update gridd upgrades matched grid+gridd pair and provisions missing gmux isolated from hexokit", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["grid"] = fakeAssetSpec{
+			version: "0.2.0",
+			files: map[string]string{
+				"grid":                         "grid-0.2.0",
+				"gridd":                        "gridd-0.2.0",
+				releases.GridCodeBridgeVSIX:    "vsix",
+				releases.GridCodeBridgeVersion: "0.2.0\n",
+			},
+		}
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+		defer restoreCL()
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		hkTool, _ := rosterTool("hexokit")
+		seedDirectInstall(t, home, "hexokit", "3.10.0", map[string]string{"hexokit": "hk"}, hkTool.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.1.0", map[string]string{
+			releases.GridBinaryName:  "grid-0.1.0",
+			releases.GriddBinaryName: "gridd-0.1.0",
+		}, releases.GridServerSpec().Symlinks)
+
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(string) string { return "" }
+
+		gridBin := filepath.Join(releases.BinDir(home), "grid")
+		griddBin := filepath.Join(releases.BinDir(home), "gridd")
+		f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
+			}
+			if req.Name == griddBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gridd version v0.1.0\n")}
+			}
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--help"}) {
+				return proc.Result{Stdout: []byte("Flags:\n  --post-swap  run post-swap\n")}
+			}
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"update", "--post-swap"}) {
+				return proc.Result{}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}}
+		installFakeRunner(t, f)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"gridd"}); err != nil {
+			t.Fatalf("runUpdate(gridd) err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if ver, ok := releases.GmuxInstalled(home); !ok || ver != testGmuxVersion {
+			t.Fatalf("GmuxInstalled = (%q, %v), want (%q, true)", ver, ok, testGmuxVersion)
+		}
+		if !invocationsContain(f.recordedCalls(), gridBin, "update", "--post-swap") {
+			t.Errorf("expected grid post-swap hook, calls: %+v", f.recordedCalls())
+		}
+		for _, c := range f.recordedCalls() {
+			if filepath.Base(c.Name) == hexokitToolName || filepath.Base(c.Name) == "tmux" || c.Name == brewBinary {
+				t.Errorf("targeted gridd update must not invoke hexokit/tmux/brew: %+v", c)
 			}
 		}
 	})

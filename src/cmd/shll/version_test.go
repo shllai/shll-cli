@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -47,6 +49,9 @@ func versionFake(installedFormulas map[string]bool, versions map[string]string) 
 		if req.Name == releases.GmuxBinaryName && !installedFormulas[releases.GmuxBinaryName] {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
+		if req.Name == releases.GriddBinaryName && !installedFormulas[releases.GriddBinaryName] {
+			return proc.Result{Err: proc.ErrNotFound}
+		}
 		// Delegated probe: `rk desktop status`. rk itself stays on the simulated
 		// PATH; the rk-desktop install state drives the `Installed:` line.
 		if delegated != nil && req.Name == delegated.Probe.Argv[0] && strings.Join(req.Args, " ") == strings.Join(delegated.Probe.Argv[1:], " ") {
@@ -67,6 +72,13 @@ func versionFake(installedFormulas map[string]bool, versions map[string]string) 
 }
 
 func TestVersion_AllInstalled(t *testing.T) {
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+	home := t.TempDir()
+	t.Setenv(releases.EnvShllHome, home)
+	seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+		releases.GridDesktopAppImageBin: "appimage",
+	}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+
 	installed := map[string]bool{}
 	versions := map[string]string{}
 	for _, tool := range Roster {
@@ -75,6 +87,8 @@ func TestVersion_AllInstalled(t *testing.T) {
 	}
 	installed[releases.GmuxBinaryName] = true
 	versions[releases.GmuxBinaryName] = "gmux version v0.1.4\n"
+	installed[releases.GriddBinaryName] = true
+	versions[releases.GriddBinaryName] = "gridd version v0.2.0\n"
 	installFakeRunner(t, versionFake(installed, versions))
 
 	prevVer := version
@@ -87,7 +101,7 @@ func TestVersion_AllInstalled(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	want := 2 + len(Roster)
+	want := 4 + len(Roster)
 	if len(lines) != want {
 		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), want, out)
 	}
@@ -107,10 +121,20 @@ func TestVersion_AllInstalled(t *testing.T) {
 			t.Errorf("line %d = %q, must not contain raw %q after normalization", i+1, lines[i+1], tool.Name+" v0.1.0")
 		}
 	}
-	gmuxLine := lines[len(lines)-1]
+	gmuxLine := lines[len(lines)-3]
 	if !strings.HasPrefix(gmuxLine, "gmux") || !strings.Contains(gmuxLine, "v0.1.4") || strings.Contains(gmuxLine, "gmux version") {
 		t.Errorf("gmux line = %q, want normalized v0.1.4", gmuxLine)
 	}
+	griddLine := lines[len(lines)-2]
+	if !strings.HasPrefix(griddLine, "gridd") || !strings.Contains(griddLine, "v0.2.0") {
+		t.Errorf("gridd line = %q, want normalized v0.2.0", griddLine)
+	}
+	desktopLine := lines[len(lines)-1]
+	if !strings.HasPrefix(desktopLine, "grid-desktop") || !strings.Contains(desktopLine, "v0.2.0") {
+		t.Errorf("grid-desktop line = %q, want normalized v0.2.0", desktopLine)
+	}
+	_ = os.RemoveAll
+	_ = filepath.Join
 }
 
 func TestVersion_SomeMissing(t *testing.T) {

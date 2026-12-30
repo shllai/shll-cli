@@ -56,12 +56,37 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 		ctx = context.Background()
 	}
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
+	home, _ := releases.ManagedHome()
 	fmt.Fprintf(w, "shll\t%s\n", normalizeVersion(version))
 	for _, tool := range Roster {
 		fmt.Fprintf(w, "%s\t%s\n", tool.Name, toolVersion(ctx, tool))
 	}
 	fmt.Fprintf(w, "%s\t%s\n", releases.GmuxBinaryName, gmuxVersion(ctx))
+	fmt.Fprintf(w, "%s\t%s\n", releases.GriddBinaryName, griddVersion(ctx, home))
+	fmt.Fprintf(w, "%s\t%s\n", releases.GridDesktopName, gridDesktopVersion(home))
 	return w.Flush()
+}
+
+func griddVersion(ctx context.Context, home string) string {
+	out, err := probeVersionByName(ctx, releases.GriddBinaryName)
+	if err == nil {
+		if v := normalizeVersion(string(out)); v != "" {
+			return v
+		}
+	}
+	if home != "" {
+		if ver, ok := releases.GriddInstalled(home); ok {
+			return normalizeVersion(ver)
+		}
+	}
+	return notInstalledLabel
+}
+
+func gridDesktopVersion(home string) string {
+	if ver, ok := releases.GridDesktopInstalled(home); ok {
+		return normalizeVersion(ver)
+	}
+	return notInstalledLabel
 }
 
 func gmuxVersion(ctx context.Context) string {

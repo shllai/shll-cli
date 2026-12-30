@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -964,6 +965,20 @@ func TestCheckUpdates_ManagedGmuxAndGrid_ReleasedAndGithub(t *testing.T) {
 		gridItem := findItem(t, stdout.Bytes(), releases.GridBinaryName)
 		if gridItem.Installed != "0.1.0" || gridItem.Latest != "0.2.0" || !gridItem.UpdateAvailable || gridItem.Notify != "" || gridItem.Notable != nil {
 			t.Fatalf("grid github json = %+v, want notify/notable omitted", gridItem)
+		}
+	})
+
+	t.Run("misaligned gridd symlink marks managed grid as needing repair", func(t *testing.T) {
+		dir := t.TempDir()
+		home := filepath.Join(dir, "shll-home")
+		t.Setenv(releases.EnvShllHome, home)
+		seedManagedGrid(t, home, "0.2.0")
+		if err := os.Symlink("../libexec/grid/0.1.0/gridd", filepath.Join(releases.BinDir(home), releases.GriddBinaryName)); err != nil {
+			t.Fatal(err)
+		}
+		installed, managed := probeGridCheckInstalled(context.Background(), home)
+		if installed != "0.2.0" || managed {
+			t.Fatalf("probeGridCheckInstalled = (%q, %v), want (0.2.0, false) when gridd misaligned", installed, managed)
 		}
 	})
 }
