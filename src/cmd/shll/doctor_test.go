@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -1550,6 +1551,126 @@ func TestDoctor_GridRow(t *testing.T) {
 		gr := resultByTool(results)[releases.GridBinaryName]
 		if gr.Status != markerFail || gr.Suggestion != suggestGridLinkBroken {
 			t.Errorf("colliding bin/grid json = %+v, want FAIL with suggestGridLinkBroken", gr)
+		}
+	})
+}
+
+func TestDoctor_GridProfilesAndAlignment(t *testing.T) {
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+
+	t.Run("doctor grid exits 0 on standalone client without gridd/gmux/tmux", func(t *testing.T) {
+		dir := t.TempDir()
+		home := filepath.Join(dir, "shll-home")
+		seedManagedGrid(t, home, "0.2.0")
+		gridBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		installDoctorPathsFake(t, "", "", gridBin)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v0.2.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctorWithArgs(context.Background(), true, false, rcEnv(dir), &stdout, &stderr, []string{"grid"}); err != nil {
+			t.Fatalf("doctor grid --json err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 1 || results[0].Tool != "grid" || results[0].Status != markerOK {
+			t.Fatalf("doctor grid results = %+v", results)
+		}
+	})
+
+	t.Run("doctor gridd inspects grid, gridd alignment + code-bridge, and gmux", func(t *testing.T) {
+		dir := t.TempDir()
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.2.0", map[string]string{
+			releases.GridBinaryName:        "grid-0.2.0",
+			releases.GriddBinaryName:       "gridd-0.2.0",
+			releases.GridCodeBridgeVSIX:    "vsix",
+			releases.GridCodeBridgeVersion: "0.2.0\n",
+		}, releases.GridServerSpec().Symlinks)
+		seedManagedGmux(t, home, "0.1.4")
+
+		gridBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		griddBin := filepath.Join(releases.BinDir(home), releases.GriddBinaryName)
+		gmuxBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
+		prevPath := proc.Path
+		t.Cleanup(func() { proc.Path = prevPath })
+		proc.Path = func(name string) string {
+			switch name {
+			case releases.GridBinaryName:
+				return gridBin
+			case releases.GriddBinaryName:
+				return griddBin
+			case releases.GmuxBinaryName:
+				return gmuxBin
+			}
+			return ""
+		}
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			switch req.Name {
+			case gridBin:
+				return proc.Result{Stdout: []byte("grid version v0.2.0\n")}
+			case griddBin:
+				return proc.Result{Stdout: []byte("gridd version v0.2.0\n")}
+			case gmuxBin:
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctorWithArgs(context.Background(), true, false, rcEnv(dir), &stdout, &stderr, []string{"gridd"}); err != nil {
+			t.Fatalf("doctor gridd --json err = %v", err)
+		}
+		var results []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
+			t.Fatal(err)
+		}
+		if len(results) != 3 {
+			t.Fatalf("expected 3 rows (grid, gridd, gmux), got %d: %+v", len(results), results)
+		}
+		byTool := resultByTool(results)
+		if byTool["gridd"].Status != markerOK || byTool["gridd"].GriddAligned == nil || !*byTool["gridd"].GriddAligned || byTool["gridd"].CodeBridgePresent == nil || !*byTool["gridd"].CodeBridgePresent {
+			t.Fatalf("gridd json = %+v", byTool["gridd"])
+		}
+
+		// Misaligned gridd symlink -> FAIL exit 1.
+		_ = os.Remove(griddBin)
+		if err := os.Symlink("../libexec/grid/0.1.0/gridd", griddBin); err != nil {
+			t.Fatal(err)
+		}
+		stdout.Reset()
+		err := runDoctorWithArgs(context.Background(), false, false, rcEnv(dir), &stdout, &stderr, []string{"gridd"})
+		if !errors.Is(err, errSilent) || !lineHas(stdout.String(), "gridd", markerFail) {
+			t.Fatalf("misaligned gridd err=%v stdout:\n%s", err, stdout.String())
+		}
+	})
+
+	t.Run("doctor grid-desktop and grid --all + invalid args", func(t *testing.T) {
+		dir := t.TempDir()
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+			releases.GridDesktopAppImageBin: "appimage",
+		}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctorWithArgs(context.Background(), false, false, rcEnv(dir), &stdout, &stderr, []string{"grid-desktop"}); err != nil {
+			t.Fatalf("doctor grid-desktop err = %v\n%s", err, stdout.String())
+		}
+		if !lineHas(stdout.String(), "grid-desktop", markerOK) {
+			t.Errorf("expected grid-desktop OK:\n%s", stdout.String())
+		}
+
+		// --all without grid -> usage exit 2.
+		err := runDoctorWithArgs(context.Background(), false, true, rcEnv(dir), &stdout, &stderr, nil)
+		var ec *errExitCode
+		if !errors.As(err, &ec) || ec.code != usageExitCode {
+			t.Fatalf("doctor --all err = %v, want usageExitCode(2)", err)
 		}
 	})
 }

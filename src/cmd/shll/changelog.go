@@ -227,6 +227,12 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 			out = append(out, s)
 		}
 	}
+	for _, t := range GridProfiles {
+		if s, ok := byName[t.Name]; ok {
+			s.tool = t
+			out = append(out, s)
+		}
+	}
 	return out, nil
 }
 

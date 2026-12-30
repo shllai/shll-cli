@@ -72,6 +72,7 @@ type updateOptions struct {
 	noShellSetup bool
 	noAgentSetup bool
 	allowMajor   bool
+	all          bool
 }
 
 func newUpdateCmd() *cobra.Command {
@@ -92,14 +93,20 @@ to scope the run. Valid targets are ` + validTargets() + `.
 The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
 any work.
 
+Independent Grid profiles:
+  shll update grid           update standalone Grid CLI (keeps gridd aligned if active; never pulls in gmux on client-only hosts)
+  shll update gridd          update matched grid + gridd + code-bridge pair and live-safe managed gmux
+  shll update grid-desktop   update packaged Grid desktop app alone
+  shll update grid --all     update matched grid + gridd, managed gmux, and grid-desktop
+
 When updating HexoKit across a major version boundary or installing managed
 tmux >= 3.8 while live < 3.8 tmux servers are running, shll refuses without
 modifying any binary unless ` + "`--allow-major`" + ` is passed. With ` + "`--allow-major`" + `, shll
 saves a best-effort mux snapshot, swaps binaries, and cycles < 3.8 tmux servers
 detached so the daemon restarts cleanly on tmux >= 3.8.
 
-After swapping hexokit, shll invokes its post-swap hook (` + "`hexokit update --post-swap`" + `
-or ` + "`hexokit daemon restart --if-running`" + ` fallback). When legacy Homebrew tap
+After swapping hexokit or grid, shll invokes its post-swap hook (` + "`<tool> update --post-swap`" + `
+or ` + "`<tool> daemon restart --if-running`" + ` fallback). When legacy Homebrew tap
 formulas (` + "`sahil87/tap/*`" + `) are present alongside direct installs, shll cleans them
 up best-effort with ` + "`brew uninstall --ignore-dependencies`" + `, runs shell setup
 automatically (unless ` + "`--no-shell-setup`" + ` is passed) so ` + "`shll/bin`" + ` is persisted
@@ -115,6 +122,10 @@ Update runs unattended. The --yes and -y flags are accepted for compatibility.
   shll update
   shll update --allow-major
   shll update gig wt
+  shll update grid
+  shll update gridd
+  shll update grid-desktop
+  shll update grid --all
   shll update shll
   shll update --dry-run`,
 		Args: cobra.ArbitraryArgs,
@@ -124,12 +135,14 @@ Update runs unattended. The --yes and -y flags are accepted for compatibility.
 			noShellSetup, _ := cmd.Flags().GetBool(noShellSetupFlag)
 			noAgentSetup, _ := cmd.Flags().GetBool(noAgentSetupFlag)
 			allowMajor, _ := cmd.Flags().GetBool(allowMajorFlag)
+			all, _ := cmd.Flags().GetBool(allFlag)
 			return runUpdateWithOptions(cmd.Context(), os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr(), updateOptions{
 				dryRun:       dryRun,
 				setup:        setup,
 				noShellSetup: noShellSetup,
 				noAgentSetup: noAgentSetup,
 				allowMajor:   allowMajor,
+				all:          all,
 			}, args)
 		},
 	}
@@ -139,6 +152,7 @@ Update runs unattended. The --yes and -y flags are accepted for compatibility.
 	cmd.Flags().Bool(noShellSetupFlag, false, noShellSetupFlagUsage)
 	cmd.Flags().Bool(noAgentSetupFlag, false, noAgentSetupFlagUsage)
 	cmd.Flags().Bool(allowMajorFlag, false, allowMajorFlagUsage)
+	cmd.Flags().Bool(allFlag, false, allFlagUsage)
 	return cmd
 }
 
@@ -165,6 +179,10 @@ func runUpdate(ctx context.Context, env func(string) string, stdout, stderr io.W
 func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, stderr io.Writer, opts updateOptions, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+
+	if err := validateAllFlag("update", opts.all, args); err != nil {
+		return err
 	}
 
 	selected, selfSelected, aliased, err := resolveTargets(args)
@@ -217,6 +235,10 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		})
 	}
 
+	gridSelected := false
+	griddSelected := false
+	gridDesktopSelected := false
+	gmuxSelected := false
 	if wholeRoster {
 		tmuxSt := probeTmuxStatus(ctx, home)
 		directCandidates = append(directCandidates, updateDirectTarget{
@@ -229,48 +251,76 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		})
 		directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
 	} else {
-		gridSelected := false
-		gmuxSelected := false
 		for _, t := range selected {
 			switch t.Name {
 			case gridToolName:
 				gridSelected = true
+			case griddToolName:
+				griddSelected = true
+			case gridDesktopToolName:
+				gridDesktopSelected = true
 			case gmuxToolName:
 				gmuxSelected = true
 			}
 		}
-		if gridSelected && !gmuxSelected {
-			if gmuxSt := probeGmuxStatus(ctx, home); !gmuxSt.Managed {
-				directCandidates = append(directCandidates, gmuxUpdateCandidate(gmuxSt))
-			}
+		if opts.all {
+			griddSelected = true
+			gridDesktopSelected = true
+		}
+		// Only gridd (or grid --all) pulls in managed gmux; client-only
+		// `shll update grid` stays isolated from gmux/tmux/gridd.
+		if griddSelected && !gmuxSelected {
+			directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
 		}
 	}
 
+	addedGridCandidate := false
 	for _, t := range selected {
-		if t.Name == gridToolName {
-			directCandidates = append(directCandidates, gridUpdateCandidate(t, probeGridStatus(ctx, home)))
-			continue
-		}
-		if t.Name == gmuxToolName {
-			directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
-			continue
-		}
-		if t.directManaged() {
-			if t.Name == hexokitToolName {
-				hexokitInDirect = true
+		switch t.Name {
+		case gridToolName, griddToolName:
+			if addedGridCandidate {
+				continue
 			}
-			before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, hasLegacyTap, t, t.Formula, false)
-			directCandidates = append(directCandidates, updateDirectTarget{
-				tool:      t,
-				spec:      t.releaseSpec(),
-				label:     t.Name,
-				formula:   t.Formula,
-				beforeVer: before,
-				hasDirect: hasDirect,
-				fromBrew:  fromBrew,
-			})
-		} else {
-			delegatedTargets = append(delegatedTargets, t)
+			addedGridCandidate = true
+			gridTool, _ := rosterTool(gridToolName)
+			gridSt := probeGridStatus(ctx, home)
+			griddActive := releases.GriddLinkPresent(home)
+			var cand updateDirectTarget
+			switch {
+			case wholeRoster:
+				cand = gridAutoUpdateCandidate(gridTool, gridSt, griddActive)
+			case griddSelected:
+				label := gridToolName
+				if !gridSelected {
+					label = griddToolName
+				}
+				cand = gridServerUpdateCandidate(gridTool, label, gridSt)
+			default:
+				cand = gridClientOrAlignedUpdateCandidate(gridTool, gridSt, griddActive)
+			}
+			directCandidates = append(directCandidates, cand)
+		case gridDesktopToolName:
+			// Handled separately via Releases grid-desktop flow below.
+		case gmuxToolName:
+			directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
+		default:
+			if t.directManaged() {
+				if t.Name == hexokitToolName {
+					hexokitInDirect = true
+				}
+				before, hasDirect, fromBrew := directOrLegacyBeforeVersion(ctx, home, hasLegacyTap, t, t.Formula, false)
+				directCandidates = append(directCandidates, updateDirectTarget{
+					tool:      t,
+					spec:      t.releaseSpec(),
+					label:     t.Name,
+					formula:   t.Formula,
+					beforeVer: before,
+					hasDirect: hasDirect,
+					fromBrew:  fromBrew,
+				})
+			} else {
+				delegatedTargets = append(delegatedTargets, t)
+			}
 		}
 	}
 
@@ -357,8 +407,32 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	}
 	majorGuardTriggered := hexokitMajorCrossing || (tmuxInSwaps && len(oldTmuxServers) > 0)
 
-	var actionableDelegated []Tool
 	var skipNotes []string
+	var desktopResolved releases.ResolvedDesktopRelease
+	var desktopResolveErr error
+	var desktopBeforeVer string
+	desktopNeedsSwap := false
+	if gridDesktopSelected {
+		if prereqErr := releases.CheckGridDesktopPrereq(env); prereqErr != nil {
+			if opts.all && errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) {
+				skipNotes = append(skipNotes, fmt.Sprintf("note: %s skipped — %s", gridDesktopToolName, prereqErr))
+			} else {
+				fmt.Fprintf(stderr, "shll update: %s: %v\n", gridDesktopToolName, prereqErr)
+				return errSilent
+			}
+		} else {
+			deskSt := probeGridDesktopStatus(env, home)
+			desktopBeforeVer = changelog.NormalizeVer(deskSt.Version)
+			desktopResolved, desktopResolveErr = releases.ResolveGridDesktop(ctx)
+			if desktopResolveErr == nil {
+				if !deskSt.Installed || changelog.CompareVer(desktopResolved.Version, desktopBeforeVer) > 0 {
+					desktopNeedsSwap = true
+				}
+			}
+		}
+	}
+
+	var actionableDelegated []Tool
 	for _, t := range delegatedTargets {
 		probe := delegatedInstallStateForHome(ctx, home, t)
 		switch probe.state {
@@ -392,11 +466,11 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	}
 
 	if opts.dryRun {
-		previewDirectUpdate(ctx, env, stdout, stderr, swaps, resolveFailures, actionableDelegated, legacyCleanups, home, opts)
+		previewDirectUpdate(ctx, env, stdout, stderr, swaps, resolveFailures, actionableDelegated, legacyCleanups, home, opts, desktopNeedsSwap, desktopResolved, desktopBeforeVer, desktopResolveErr)
 		if majorGuardTriggered && !opts.allowMajor {
 			fmt.Fprintln(stdout, majorDryRunNote)
 		}
-		if len(resolveFailures) > 0 {
+		if len(resolveFailures) > 0 || desktopResolveErr != nil {
 			return errSilent
 		}
 		return nil
@@ -411,7 +485,11 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		return errSilent
 	}
 
-	total := len(resolveFailures) + len(swaps) + len(actionableDelegated)
+	desktopWork := 0
+	if desktopResolveErr != nil || desktopNeedsSwap {
+		desktopWork = 1
+	}
+	total := len(resolveFailures) + len(swaps) + desktopWork + len(actionableDelegated)
 	if total == 0 && len(legacyCleanups) == 0 {
 		color := colorEnabled(stdout)
 		if opts.setup {
@@ -528,6 +606,37 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			if len(sw.tool.PostUpdate) > 0 && !(deferCycleHook && sw.tool.Name == hexokitToolName) {
 				runPostUpdateHook(ctx, home, stdout, stderr, "shll update", sw.tool)
 			}
+		}
+	}
+
+	if desktopResolveErr != nil {
+		pos++
+		if pos > 1 {
+			fmt.Fprintln(stdout)
+		}
+		printToolHeader(stdout, gridDesktopToolName, pos, total, color)
+		fmt.Fprintf(stderr, "shll update: %s: %v\n", gridDesktopToolName, desktopResolveErr)
+		anyFailed = true
+		progress.errorState(pos * 100 / max(total, 1))
+	} else if desktopNeedsSwap {
+		pos++
+		if pos > 1 {
+			fmt.Fprintln(stdout)
+		}
+		printToolHeader(stdout, gridDesktopToolName, pos, total, color)
+		progress.set((pos - 1) * 100 / max(total, 1))
+		res, deskErr := releases.InstallGridDesktop(ctx, env, home, desktopResolved)
+		if deskErr != nil {
+			anyFailed = true
+			fmt.Fprintf(stderr, "shll update: %s: %v\n", gridDesktopToolName, deskErr)
+			progress.errorState(pos * 100 / max(total, 1))
+		} else {
+			succeeded++
+			action := "updated"
+			if desktopBeforeVer == "" {
+				action = "installed"
+			}
+			fmt.Fprintf(stdout, "%s %s %s\n", action, gridDesktopToolName, res.Version)
 		}
 	}
 
@@ -666,14 +775,45 @@ func spawnDetachedTmuxCycle(home string, servers []string, hexokitSwapped bool, 
 	fmt.Fprintf(stdout, detachedCycleNoteFmt+"\n", strings.Join(servers, ", "))
 }
 
-func gridUpdateCandidate(t Tool, st gridStatus) updateDirectTarget {
+func gridAutoUpdateCandidate(t Tool, st gridStatus, griddActive bool) updateDirectTarget {
 	beforeVer := changelog.NormalizeVer(st.ManagedVersion)
 	if beforeVer == "" {
 		beforeVer = changelog.NormalizeVer(st.Version)
 	}
 	return updateDirectTarget{
 		tool:      t,
-		spec:      t.releaseSpec(),
+		spec:      releases.GridAutoSpec(griddActive),
+		label:     t.Name,
+		beforeVer: beforeVer,
+		hasDirect: st.Managed && (!griddActive || st.GriddManaged),
+	}
+}
+
+func gridServerUpdateCandidate(t Tool, label string, st gridStatus) updateDirectTarget {
+	beforeVer := changelog.NormalizeVer(st.ManagedVersion)
+	if beforeVer == "" {
+		beforeVer = changelog.NormalizeVer(st.Version)
+	}
+	return updateDirectTarget{
+		tool:      t,
+		spec:      releases.GridServerSpec(),
+		label:     label,
+		beforeVer: beforeVer,
+		hasDirect: st.Managed && st.GriddManaged,
+	}
+}
+
+func gridClientOrAlignedUpdateCandidate(t Tool, st gridStatus, griddActive bool) updateDirectTarget {
+	if griddActive {
+		return gridServerUpdateCandidate(t, t.Name, st)
+	}
+	beforeVer := changelog.NormalizeVer(st.ManagedVersion)
+	if beforeVer == "" {
+		beforeVer = changelog.NormalizeVer(st.Version)
+	}
+	return updateDirectTarget{
+		tool:      t,
+		spec:      releases.GridClientSpec(),
 		label:     t.Name,
 		beforeVer: beforeVer,
 		hasDirect: st.Managed,
@@ -804,9 +944,12 @@ func delegatedAfterVersion(ctx context.Context, home string, t Tool) string {
 	return ""
 }
 
-func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, stderr io.Writer, swaps, resolveFailures []updateDirectTarget, delegated []Tool, legacyCleanups []string, home string, opts updateOptions) {
+func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, stderr io.Writer, swaps, resolveFailures []updateDirectTarget, delegated []Tool, legacyCleanups []string, home string, opts updateOptions, desktopNeedsSwap bool, desktopResolved releases.ResolvedDesktopRelease, desktopBeforeVer string, desktopResolveErr error) {
 	for _, rf := range resolveFailures {
 		fmt.Fprintf(stderr, "shll update: %s: %v\n", rf.label, rf.resolveErr)
+	}
+	if desktopResolveErr != nil {
+		fmt.Fprintf(stderr, "shll update: %s: %v\n", gridDesktopToolName, desktopResolveErr)
 	}
 
 	var rows []previewRow
@@ -831,6 +974,22 @@ func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, s
 			rows = append(rows, previewRow{
 				label: sw.label,
 				cmd:   "post-swap: " + argvString(sw.tool.PostUpdate...),
+			})
+		}
+	}
+
+	if desktopNeedsSwap {
+		if desktopBeforeVer == "" {
+			installCount++
+			rows = append(rows, previewRow{
+				label: gridDesktopToolName,
+				cmd:   fmt.Sprintf("download %s (%s)", desktopResolved.AssetName, desktopResolved.Version),
+			})
+		} else {
+			updateCount++
+			rows = append(rows, previewRow{
+				label: gridDesktopToolName,
+				cmd:   fmt.Sprintf("download %s (%s -> %s)", desktopResolved.AssetName, desktopBeforeVer, desktopResolved.Version),
 			})
 		}
 	}

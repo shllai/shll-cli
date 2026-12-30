@@ -1,0 +1,17 @@
+# Dry-run previews for all four independent Grid install profiles.
+shll install grid --dry-run
+shll install gridd --dry-run
+DISPLAY=:0 shll install grid-desktop --dry-run
+DISPLAY=:0 shll install grid --all --dry-run
+# Validation: --all requires 'grid' alone (exit 2); non-Grid names fail fast (exit 1).
+shll install --all
+shll install hop
+# Profile-scoped version + doctor + dependency-retaining uninstall in an isolated SHLL_HOME.
+mkdir -p "$HOME/demo-shll/libexec/grid/0.2.0/code-bridge" "$HOME/demo-shll/bin" && printf '#!/bin/sh\necho "grid version v0.2.0"\n' > "$HOME/demo-shll/libexec/grid/0.2.0/grid" && printf '#!/bin/sh\necho "gridd version v0.2.0"\n' > "$HOME/demo-shll/libexec/grid/0.2.0/gridd" && printf 'vsix\n' > "$HOME/demo-shll/libexec/grid/0.2.0/code-bridge/grid-code-bridge.vsix" && printf '0.2.0\n' > "$HOME/demo-shll/libexec/grid/0.2.0/code-bridge/VERSION" && chmod +x "$HOME/demo-shll/libexec/grid/0.2.0/grid" "$HOME/demo-shll/libexec/grid/0.2.0/gridd" && ln -s 0.2.0 "$HOME/demo-shll/libexec/grid/current" && ln -s ../libexec/grid/current/grid "$HOME/demo-shll/bin/grid" && ln -s ../libexec/grid/current/gridd "$HOME/demo-shll/bin/gridd"
+SHLL_HOME="$HOME/demo-shll" PATH="$HOME/demo-shll/bin:$PATH" shll version | grep -E '^(grid|gridd|grid-desktop|gmux)'
+SHLL_HOME="$HOME/demo-shll" PATH="$HOME/demo-shll/bin:$PATH" shll doctor grid --json
+SHLL_HOME="$HOME/demo-shll" PATH="$HOME/demo-shll/bin:$PATH" shll doctor gridd
+SHLL_HOME="$HOME/demo-shll" shll uninstall grid --yes
+SHLL_HOME="$HOME/demo-shll" shll uninstall gridd --dry-run
+SHLL_HOME="$HOME/demo-shll" shll uninstall gridd --yes
+SHLL_HOME="$HOME/demo-shll" shll uninstall grid --yes

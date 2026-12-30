@@ -338,3 +338,226 @@ func TestGridInstalled_PartialAndCollisionDetection(t *testing.T) {
 		t.Fatalf("GridInstalled = (%q, %v), want (0.1.0, true)", ver, ok)
 	}
 }
+
+func TestGridProfiles_CandidateLegacyAndIncompleteArchives(t *testing.T) {
+	t.Cleanup(SetPlatformForTest("linux", "amd64"))
+
+	candidateTar, candidateHex := buildTestTarGzBytes(t, []tarEntrySpec{
+		{name: "grid", body: "grid-0.2.0", mode: 0o755},
+		{name: "gridd", body: "gridd-0.2.0", mode: 0o644}, // verify OptionalBinaries / Binaries chmods to 0755
+		{name: "code-bridge/grid-code-bridge.vsix", body: "vsix-bytes", mode: 0o644},
+		{name: "code-bridge/VERSION", body: "0.2.0\n", mode: 0o644},
+	})
+	legacyTar, legacyHex := buildTestTarGzBytes(t, []tarEntrySpec{
+		{name: "grid", body: "grid-0.1.0", mode: 0o755},
+	})
+	incompleteCBTar, incompleteCBHex := buildTestTarGzBytes(t, []tarEntrySpec{
+		{name: "grid", body: "grid-0.3.0", mode: 0o755},
+		{name: "gridd", body: "gridd-0.3.0", mode: 0o755},
+		{name: "code-bridge/grid-code-bridge.vsix", body: "vsix-bytes", mode: 0o644},
+		// missing code-bridge/VERSION
+	})
+
+	mode := "candidate"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode {
+		case "candidate":
+			switch r.URL.Path {
+			case "/shllai/grid/releases/latest":
+				w.Header().Set("Location", "/shllai/grid/releases/tag/v0.2.0")
+				w.WriteHeader(http.StatusFound)
+			case "/shllai/grid/releases/download/v0.2.0/checksums.txt":
+				fmt.Fprintf(w, "%s  grid-0.2.0-linux-amd64.tar.gz\n", candidateHex)
+			case "/shllai/grid/releases/download/v0.2.0/grid-0.2.0-linux-amd64.tar.gz":
+				_, _ = w.Write(candidateTar)
+			default:
+				http.NotFound(w, r)
+			}
+		case "legacy":
+			switch r.URL.Path {
+			case "/shllai/grid/releases/latest":
+				w.Header().Set("Location", "/shllai/grid/releases/tag/v0.1.0")
+				w.WriteHeader(http.StatusFound)
+			case "/shllai/grid/releases/download/v0.1.0/checksums.txt":
+				fmt.Fprintf(w, "%s  grid-0.1.0-linux-amd64.tar.gz\n", legacyHex)
+			case "/shllai/grid/releases/download/v0.1.0/grid-0.1.0-linux-amd64.tar.gz":
+				_, _ = w.Write(legacyTar)
+			default:
+				http.NotFound(w, r)
+			}
+		case "incomplete_cb":
+			switch r.URL.Path {
+			case "/shllai/grid/releases/latest":
+				w.Header().Set("Location", "/shllai/grid/releases/tag/v0.3.0")
+				w.WriteHeader(http.StatusFound)
+			case "/shllai/grid/releases/download/v0.3.0/checksums.txt":
+				fmt.Fprintf(w, "%s  grid-0.3.0-linux-amd64.tar.gz\n", incompleteCBHex)
+			case "/shllai/grid/releases/download/v0.3.0/grid-0.3.0-linux-amd64.tar.gz":
+				_, _ = w.Write(incompleteCBTar)
+			default:
+				http.NotFound(w, r)
+			}
+		}
+	}))
+	defer srv.Close()
+	t.Cleanup(SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil }))
+
+	t.Run("GridClientSpec on candidate archive installs only bin/grid and skips bin/gridd", func(t *testing.T) {
+		mode = "candidate"
+		home := t.TempDir()
+		rel, err := ResolveRelease(context.Background(), GridClientSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridClientSpec(), rel); err != nil {
+			t.Fatalf("VerifyAndInstall(GridClientSpec) err = %v", err)
+		}
+		if ver, ok := GridInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GridInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if GriddLinkPresent(home) {
+			t.Fatal("GridClientSpec must not create bin/gridd")
+		}
+		if _, ok := GriddInstalled(home); ok {
+			t.Fatal("GriddInstalled = true, want false")
+		}
+
+		// Incremental LinkGriddAtCurrent activates gridd from libexec/grid/0.2.0/gridd.
+		if err := LinkGriddAtCurrent(home); err != nil {
+			t.Fatalf("LinkGriddAtCurrent err = %v", err)
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled after LinkGriddAtCurrent = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if !GridCodeBridgeInstalled(home, "0.2.0") {
+			t.Fatal("GridCodeBridgeInstalled(0.2.0) = false, want true")
+		}
+	})
+
+	t.Run("GridServerSpec installs matched pair and fails closed on legacy or incomplete code-bridge", func(t *testing.T) {
+		mode = "candidate"
+		home := t.TempDir()
+		rel, err := ResolveRelease(context.Background(), GridServerSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridServerSpec(), rel); err != nil {
+			t.Fatalf("VerifyAndInstall(GridServerSpec) err = %v", err)
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if !GridCodeBridgeInstalled(home, "v0.2.0") {
+			t.Fatal("GridCodeBridgeInstalled = false, want true")
+		}
+
+		// Legacy grid-only archive fails closed and preserves 0.2.0.
+		mode = "legacy"
+		relLegacy, err := ResolveRelease(context.Background(), GridServerSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridServerSpec(), relLegacy); err == nil {
+			t.Fatal("expected error installing legacy grid-only archive with GridServerSpec")
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("prior 0.2.0 install corrupted: (%q, %v)", ver, ok)
+		}
+
+		// Incomplete code-bridge/ fails closed and preserves 0.2.0.
+		mode = "incomplete_cb"
+		relCB, err := ResolveRelease(context.Background(), GridServerSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridServerSpec(), relCB); err == nil {
+			t.Fatal("expected error on incomplete code-bridge/")
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("prior 0.2.0 install corrupted after incomplete code-bridge: (%q, %v)", ver, ok)
+		}
+	})
+
+	t.Run("GridAutoSpec adapts when gridd absent and fails closed when requireGridd=true", func(t *testing.T) {
+		mode = "legacy"
+		home := t.TempDir()
+		relLegacy, err := ResolveRelease(context.Background(), GridAutoSpec(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridAutoSpec(false), relLegacy); err != nil {
+			t.Fatalf("GridAutoSpec(false) on legacy archive err = %v", err)
+		}
+		if ver, ok := GridInstalled(home); !ok || ver != "0.1.0" {
+			t.Fatalf("GridInstalled = (%q, %v), want (0.1.0, true)", ver, ok)
+		}
+		if GriddLinkPresent(home) {
+			t.Fatal("legacy archive must not create bin/gridd")
+		}
+		if err := LinkGriddAtCurrent(home); err == nil {
+			t.Fatal("LinkGriddAtCurrent on legacy archive should fail when gridd absent")
+		}
+
+		// Upgrade via GridAutoSpec(false) with candidate archive auto-links gridd.
+		mode = "candidate"
+		relCand, err := ResolveRelease(context.Background(), GridAutoSpec(false))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridAutoSpec(false), relCand); err != nil {
+			t.Fatalf("GridAutoSpec(false) on candidate archive err = %v", err)
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+
+		// Now that gridd is active, GridAutoSpec(true) fails closed on legacy.
+		mode = "legacy"
+		relLegacy2, err := ResolveRelease(context.Background(), GridAutoSpec(true))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridAutoSpec(true), relLegacy2); err == nil {
+			t.Fatal("GridAutoSpec(true) must fail closed on legacy archive")
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("prior 0.2.0 install corrupted: (%q, %v)", ver, ok)
+		}
+	})
+
+	t.Run("interrupted swap during GridServerSpec preserves prior version and retry converges", func(t *testing.T) {
+		mode = "candidate"
+		home := t.TempDir()
+		rel1, err := ResolveRelease(context.Background(), GridServerSpec())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := VerifyAndInstall(context.Background(), home, GridServerSpec(), rel1); err != nil {
+			t.Fatal(err)
+		}
+
+		// Inject failure when flipping current during same-version or next swap.
+		prevFn := atomicSymlinkFn
+		atomicSymlinkFn = func(target, linkPath string) error {
+			if filepath.Base(linkPath) == GriddBinaryName {
+				return errors.New("injected bin/gridd link error")
+			}
+			return prevFn(target, linkPath)
+		}
+		_, err = VerifyAndInstall(context.Background(), home, GridServerSpec(), rel1)
+		atomicSymlinkFn = prevFn
+		if err == nil {
+			t.Fatal("expected injected failure")
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled after interrupted swap = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		// Retry converges cleanly.
+		if _, err := VerifyAndInstall(context.Background(), home, GridServerSpec(), rel1); err != nil {
+			t.Fatalf("retry VerifyAndInstall err = %v", err)
+		}
+		if ver, ok := GriddInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GriddInstalled after retry = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+	})
+}

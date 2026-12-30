@@ -332,6 +332,19 @@ var Roster = []Tool{
 // gridToolName is the canonical Roster name for stable shllai/grid.
 const gridToolName = releases.GridBinaryName
 
+// griddToolName is the Grid headless server profile name.
+const griddToolName = releases.GriddBinaryName
+
+// gridDesktopToolName is the packaged Grid desktop app profile name.
+const gridDesktopToolName = releases.GridDesktopName
+
+// allFlag is the boolean flag restricting `grid` operations to the full Grid
+// workstation profile (`grid`, `gridd`, `gmux`, `grid-desktop`).
+const (
+	allFlag      = "all"
+	allFlagUsage = "with 'grid', operate on the full Grid workstation (grid, gridd, gmux, and grid-desktop)"
+)
+
 // gmuxToolName is the canonical managed engine name for stable shllai/gmux.
 const gmuxToolName = releases.GmuxBinaryName
 
@@ -348,6 +361,27 @@ var gmuxTool = Tool{
 // outside Roster that also support targeted per-tool commands (`shll update gmux`,
 // `shll changelog gmux`).
 var ManagedEngines = []Tool{gmuxTool}
+
+var (
+	griddTool = Tool{
+		Name:        griddToolName,
+		Repo:        releases.GridRepo,
+		Tarball:     releases.GridTarballPattern,
+		Binaries:    []string{releases.GridBinaryName, releases.GriddBinaryName},
+		Symlinks:    []string{releases.GridBinaryName, releases.GriddBinaryName},
+		PostUpdate:  []string{releases.GridBinaryName, "update", postSwapFlag},
+		Description: "gridd — headless Grid server daemon (`grid` + `gridd` + `code-bridge`)",
+	}
+	gridDesktopTool = Tool{
+		Name:        gridDesktopToolName,
+		Repo:        releases.GridRepo,
+		Description: "grid-desktop — packaged Grid desktop app (macOS Grid.app / Linux AppImage)",
+	}
+)
+
+// GridProfiles holds the additional independent Grid install profile
+// descriptors (`gridd`, `grid-desktop`) outside the 9-tool Roster.
+var GridProfiles = []Tool{griddTool, gridDesktopTool}
 
 // shllTargetToken is the literal positional argument that selects shll itself as
 // an upgrade target for `shll update <tool...>` (e.g. `shll update shll`). shll is
@@ -445,7 +479,7 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			wanted[canonical] = true
 			continue
 		}
-		if rosterHas(a) || engineHas(a) {
+		if rosterHas(a) || engineHas(a) || gridProfileHas(a) {
 			wanted[a] = true
 			continue
 		}
@@ -456,8 +490,8 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			plural(len(unknown)), quoteJoin(unknown), validTargets())
 	}
 
-	// Return the selected Tools in Roster order (followed by ManagedEngines order)
-	// so the subset is always processed deterministically regardless of arg order.
+	// Return the selected Tools in Roster order (followed by ManagedEngines,
+	// then GridProfiles) so the subset is always processed deterministically.
 	for _, t := range Roster {
 		if wanted[t.Name] {
 			selected = append(selected, t)
@@ -468,7 +502,95 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			selected = append(selected, t)
 		}
 	}
+	for _, t := range GridProfiles {
+		if wanted[t.Name] {
+			selected = append(selected, t)
+		}
+	}
 	return selected, selfSelected, aliased, nil
+}
+
+// gridProfileHas reports whether name is an extra Grid profile descriptor.
+func gridProfileHas(name string) bool {
+	for _, t := range GridProfiles {
+		if t.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// gridProfileSelection captures the parsed Grid profile targets for
+// install, update, uninstall, and doctor.
+type gridProfileSelection struct {
+	active      bool
+	grid        bool
+	gridd       bool
+	gridDesktop bool
+	all         bool
+}
+
+// validateAllFlag enforces that --all is paired exclusively with 'grid'.
+// Violations return a usage error (exit 2) before any probes or side effects.
+func validateAllFlag(cmdName string, all bool, args []string) error {
+	if !all {
+		return nil
+	}
+	if len(args) == 0 {
+		return &errExitCode{
+			code: usageExitCode,
+			msg:  fmt.Sprintf("shll %s: --%s requires the 'grid' target (run 'shll %s grid --%s')", cmdName, allFlag, cmdName, allFlag),
+		}
+	}
+	for _, a := range args {
+		if a != gridToolName {
+			return &errExitCode{
+				code: usageExitCode,
+				msg:  fmt.Sprintf("shll %s: --%s is only valid with 'grid' alone (got %q)", cmdName, allFlag, a),
+			}
+		}
+	}
+	return nil
+}
+
+// parseGridProfileArgs validates Grid profile arguments for profile-restricted
+// commands (`install`, `uninstall`, `doctor`). Zero args without `--all` yields
+// active=false (whole-suite mode). Non-Grid targets fail with an error.
+func parseGridProfileArgs(cmdName string, all bool, args []string) (gridProfileSelection, error) {
+	if err := validateAllFlag(cmdName, all, args); err != nil {
+		return gridProfileSelection{}, err
+	}
+	if len(args) == 0 {
+		return gridProfileSelection{}, nil
+	}
+	if all {
+		return gridProfileSelection{
+			active:      true,
+			grid:        true,
+			gridd:       true,
+			gridDesktop: true,
+			all:         true,
+		}, nil
+	}
+	var sel gridProfileSelection
+	var nonGrid []string
+	for _, a := range args {
+		switch a {
+		case gridToolName:
+			sel.grid = true
+		case griddToolName:
+			sel.gridd = true
+		case gridDesktopToolName:
+			sel.gridDesktop = true
+		default:
+			nonGrid = append(nonGrid, a)
+		}
+	}
+	if len(nonGrid) > 0 {
+		return gridProfileSelection{}, fmt.Errorf("non-grid target%s %s", plural(len(nonGrid)), quoteJoin(nonGrid))
+	}
+	sel.active = true
+	return sel, nil
 }
 
 // engineHas reports whether name is a canonical ManagedEngines tool name.
@@ -481,13 +603,18 @@ func engineHas(name string) bool {
 	return false
 }
 
-// lookupManagedTool returns the Tool matching canonical name across Roster and
-// ManagedEngines.
+// lookupManagedTool returns the Tool matching canonical name across Roster,
+// ManagedEngines, and GridProfiles.
 func lookupManagedTool(name string) (Tool, bool) {
 	if t, ok := rosterTool(name); ok {
 		return t, true
 	}
 	for _, t := range ManagedEngines {
+		if t.Name == name {
+			return t, true
+		}
+	}
+	for _, t := range GridProfiles {
 		if t.Name == name {
 			return t, true
 		}
@@ -518,11 +645,14 @@ func rosterTool(name string) (Tool, bool) {
 
 // validTargets returns the comma-separated list of valid target names for an error
 // message — the Roster names, prefixed with shll and suffixed with canonical
-// ManagedEngines names. Derived from the live Roster/ManagedEngines so it stays in sync.
+// GridProfiles and ManagedEngines names. Derived from the live slices so it stays in sync.
 func validTargets() string {
-	names := make([]string, 1, len(Roster)+len(ManagedEngines)+1)
+	names := make([]string, 1, len(Roster)+len(GridProfiles)+len(ManagedEngines)+1)
 	names[0] = shllTargetToken
 	for _, t := range Roster {
+		names = append(names, t.Name)
+	}
+	for _, t := range GridProfiles {
 		names = append(names, t.Name)
 	}
 	for _, t := range ManagedEngines {

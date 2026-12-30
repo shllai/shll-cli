@@ -806,3 +806,25 @@ func TestSkill_Passthrough_XkAliasResolvesToHexokit(t *testing.T) {
 		t.Errorf("runSkill(xk context) stdout=%q stderr=%q", stdout.String(), stderr.String())
 	}
 }
+
+func TestSkill_GridDesktopDoesNotLaunchBinary(t *testing.T) {
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		t.Errorf("shll skill grid-desktop must never spawn a subprocess, got %+v", req)
+		return proc.Result{}
+	}}
+	installFakeRunner(t, f)
+
+	for _, args := range [][]string{{gridDesktopToolName}, {gridDesktopToolName, skillReservedTopic}} {
+		var stdout, stderr bytes.Buffer
+		err := runSkill(context.Background(), &stdout, &stderr, args)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("args=%v: err = %v, want errSilent", args, err)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("args=%v: stdout = %q, want empty", args, stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "desktop application") {
+			t.Errorf("args=%v: stderr = %q, want desktop-application notice", args, stderr.String())
+		}
+	}
+}

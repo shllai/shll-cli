@@ -65,6 +65,16 @@ const (
 	// suggestGridLinkBroken is printed when managed libexec/grid exists but
 	// bin/grid is missing or collides with a non-managed file.
 	suggestGridLinkBroken = "managed grid symlink missing or broken — run 'shll install'"
+	// suggestGriddMissing is printed when gridd is not installed.
+	suggestGriddMissing = "run 'shll install gridd'"
+	// suggestGriddMisaligned is printed when bin/gridd is dangling or misaligned with grid.
+	suggestGriddMisaligned = "gridd is dangling or misaligned with grid — run 'shll install gridd'"
+	// suggestGriddUnreportable is printed when `gridd --version` fails.
+	suggestGriddUnreportable = "installed but 'gridd --version' failed — try 'shll update gridd'"
+	// suggestCodeBridgeIncomplete is printed when code-bridge/ has missing or empty files.
+	suggestCodeBridgeIncomplete = "incomplete code-bridge/ assets — try 'shll update gridd'"
+	// suggestGridDesktopMissing is printed when grid-desktop is not installed.
+	suggestGridDesktopMissing = "run 'shll install grid-desktop'"
 	// suggestPathCollisionFmt takes (binary name, shadowing path, shll bin dir).
 	suggestPathCollisionFmt = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
@@ -105,32 +115,44 @@ const (
 // text and JSON renderings (Design Decision: text + JSON derive from one struct so
 // they cannot drift). The JSON tags fix the machine-readable field contract.
 type doctorResult struct {
-	Tool            string   `json:"tool"`
-	Status          string   `json:"status"`
-	Version         string   `json:"version"`
-	Source          string   `json:"source,omitempty"`
-	HexokitFeatures []string `json:"hexokit_features,omitempty"`
-	OnPath          bool     `json:"on_path"`
-	VersionOK       bool     `json:"version_ok"`
-	ShellInit       bool     `json:"shell_init"`
-	Wired           bool     `json:"wired"`
-	Suggestion      string   `json:"suggestion"`
+	Tool              string   `json:"tool"`
+	Status            string   `json:"status"`
+	Version           string   `json:"version"`
+	Source            string   `json:"source,omitempty"`
+	HexokitFeatures   []string `json:"hexokit_features,omitempty"`
+	GriddAligned      *bool    `json:"gridd_aligned,omitempty"`
+	CodeBridgePresent *bool    `json:"code_bridge_present,omitempty"`
+	OnPath            bool     `json:"on_path"`
+	VersionOK         bool     `json:"version_ok"`
+	ShellInit         bool     `json:"shell_init"`
+	Wired             bool     `json:"wired"`
+	Suggestion        string   `json:"suggestion"`
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 func newDoctorCmd() *cobra.Command {
 	var jsonOut bool
+	var all bool
 	cmd := &cobra.Command{
-		Use:   "doctor",
-		Short: "verify every shll tool is installed, runnable, and wired",
-		Long: `Verify the HexoKit toolkit is correctly installed and wired. For every roster
-tool, doctor checks that (1) the binary is on PATH, (2) it reports a version,
-(3) for legacy Homebrew /Cellar/ installs only, whether its formula is trusted
-(direct GitHub Release installs verify SHA256 digests and skip brew trust), and
-(4) — for tools that ship shell integration (hexokit, wt, tu, hop) — shll's
-composed shell-init eval block is present in your rc file. rk-desktop is
-checked through ` + "`rk desktop status`" + `. doctor also checks that tmux >= 3.8 and
-gmux (+ gmuxd when managed) are available (reporting version, source:
-system or shll-managed, PATH shadow collisions, and hexokit_features when supported).
+		Use:   "doctor [grid|gridd|grid-desktop]",
+		Short: "verify every shll tool (or a Grid profile) is installed, runnable, and wired",
+		Long: `Verify the HexoKit toolkit (or an independent Grid profile) is correctly
+installed and wired. For every roster tool, doctor checks that (1) the binary
+is on PATH, (2) it reports a version, (3) for legacy Homebrew /Cellar/ installs
+only, whether its formula is trusted (direct GitHub Release installs verify
+SHA256 digests and skip brew trust), and (4) — for tools that ship shell
+integration (hexokit, wt, tu, hop) — shll's composed shell-init eval block is
+present in your rc file. rk-desktop is checked through ` + "`rk desktop status`" + `.
+doctor also checks that tmux >= 3.8, grid (+ gridd alignment when active), and
+gmux (+ gmuxd when managed) are available (reporting version, source: system or
+shll-managed, PATH shadow collisions, and hexokit_features when supported).
+
+Profile-scoped invocations exit 0 when that standalone profile is healthy:
+  shll doctor grid           inspect standalone Grid CLI only
+  shll doctor gridd          inspect grid, gridd alignment + code-bridge, and gmux
+  shll doctor grid-desktop   inspect packaged Grid desktop app only
+  shll doctor grid --all     inspect grid, gridd, gmux, and grid-desktop
 
 Each tool gets one line with an OK / WARN / FAIL marker; non-OK lines carry an
 actionable suggestion. A missing or non-running binary is FAIL; an installed tool
@@ -151,29 +173,43 @@ Use --json to emit a machine-readable array (one object per tool) instead of the
 aligned text table; the same checks and the same exit contract apply.`,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Args:          cobra.NoArgs,
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runDoctor(cmd.Context(), jsonOut, os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr())
+		Args:          cobra.ArbitraryArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runDoctorWithArgs(cmd.Context(), jsonOut, all, os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr(), args)
 		},
 	}
 	cmd.Flags().BoolVar(&jsonOut, "json", false, "emit a machine-readable JSON array instead of the aligned text table")
+	cmd.Flags().BoolVar(&all, allFlag, false, allFlagUsage)
 	return cmd
 }
 
-// runDoctor is the implementation seam invoked by the cobra factory's RunE.
-// Extracted so doctor_test.go can drive it with bytes.Buffer writers, a fake
-// proc.Runner, and a map-backed env (mirroring resolveShell/resolveRcFile, which
-// take an env func for the same reason). Production passes os.Getenv.
-//
-// It walks the Roster in order, evaluates each tool, renders (text or JSON), and
-// returns errSilent (→ exit 1) iff any tool's worst check is FAIL. WARN never
-// affects the exit. The exit logic is identical for text and --json.
+// runDoctor is the default whole-suite seam preserved for existing tests.
 func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdout, stderr io.Writer) error {
+	return runDoctorWithArgs(ctx, jsonOut, false, env, stdout, stderr, nil)
+}
+
+func runDoctorWithArgs(ctx context.Context, jsonOut, all bool, env func(string) string, stdout, stderr io.Writer, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
+	sel, err := parseGridProfileArgs("doctor", all, args)
+	if err != nil {
+		var ec *errExitCode
+		if errors.As(err, &ec) {
+			return err
+		}
+		return &errExitCode{
+			code: usageExitCode,
+			msg:  fmt.Sprintf("shll doctor: unsupported target (%v; valid Grid profiles: grid, gridd, grid-desktop, grid --all; omit args for full toolkit)", err),
+		}
+	}
+
 	home, _ := releases.ManagedHomeWithEnv(env)
+	if sel.active {
+		return runGridProfileDoctor(ctx, jsonOut, env, home, stdout, stderr, sel)
+	}
+
 	fact := resolveWiringFact(env)
 	trust := resolveTrustFact(ctx)
 
@@ -206,6 +242,33 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 	}
 	results = append(results, gmuxRes)
 
+	return emitDoctorResults(stdout, stderr, jsonOut, results, anyFail)
+}
+
+func runGridProfileDoctor(ctx context.Context, jsonOut bool, env func(string) string, home string, stdout, stderr io.Writer, sel gridProfileSelection) error {
+	var results []doctorResult
+	anyFail := false
+	appendRes := func(r doctorResult) {
+		if r.Status == markerFail {
+			anyFail = true
+		}
+		results = append(results, r)
+	}
+
+	if sel.grid || sel.gridd {
+		appendRes(evaluateGrid(ctx, home))
+	}
+	if sel.gridd {
+		appendRes(evaluateGridd(ctx, home))
+		appendRes(evaluateGmux(ctx, home))
+	}
+	if sel.gridDesktop {
+		appendRes(evaluateGridDesktop(env, home))
+	}
+	return emitDoctorResults(stdout, stderr, jsonOut, results, anyFail)
+}
+
+func emitDoctorResults(stdout, stderr io.Writer, jsonOut bool, results []doctorResult, anyFail bool) error {
 	var renderErr error
 	if jsonOut {
 		renderErr = renderDoctorJSON(stdout, results)
@@ -216,11 +279,7 @@ func runDoctor(ctx context.Context, jsonOut bool, env func(string) string, stdou
 		fmt.Fprintf(stderr, "shll doctor: %v\n", renderErr)
 		return errSilent
 	}
-
 	if anyFail {
-		// Per-tool diagnostics are already on stdout (text) or in the JSON
-		// suggestion fields, so errSilent suppresses a redundant stderr line while
-		// still mapping to exit 1 via translateExit.
 		return errSilent
 	}
 	return nil
@@ -540,6 +599,17 @@ func evaluateTmux(ctx context.Context, home string) doctorResult {
 	}
 }
 
+func hasPartialCodeBridge(home, ver string) bool {
+	if home == "" || ver == "" {
+		return false
+	}
+	cbDir := filepath.Join(releases.ToolVersionDir(home, releases.GridBinaryName, ver), releases.GridCodeBridgeDir)
+	if _, err := os.Lstat(cbDir); errors.Is(err, os.ErrNotExist) {
+		return false
+	}
+	return !releases.GridCodeBridgeInstalled(home, ver)
+}
+
 func evaluateGrid(ctx context.Context, home string) doctorResult {
 	st := probeGridStatus(ctx, home)
 	if !st.Installed {
@@ -569,6 +639,45 @@ func evaluateGrid(ctx context.Context, home string) doctorResult {
 			Suggestion: suggestGridUnreportable,
 		}
 	}
+	if st.Managed && st.GriddPresent {
+		if !st.GriddAligned {
+			return doctorResult{
+				Tool:         releases.GridBinaryName,
+				Status:       markerFail,
+				Version:      st.Version,
+				Source:       st.Source,
+				GriddAligned: boolPtr(false),
+				OnPath:       true,
+				VersionOK:    true,
+				Suggestion:   suggestGriddMisaligned,
+			}
+		}
+		if !st.GriddVersionOK {
+			return doctorResult{
+				Tool:         releases.GridBinaryName,
+				Status:       markerFail,
+				Version:      st.Version,
+				Source:       st.Source,
+				GriddAligned: boolPtr(true),
+				OnPath:       true,
+				VersionOK:    true,
+				Suggestion:   suggestGriddUnreportable,
+			}
+		}
+		if hasPartialCodeBridge(home, st.ManagedVersion) {
+			return doctorResult{
+				Tool:              releases.GridBinaryName,
+				Status:            markerFail,
+				Version:           st.Version,
+				Source:            st.Source,
+				GriddAligned:      boolPtr(true),
+				CodeBridgePresent: boolPtr(false),
+				OnPath:            true,
+				VersionOK:         true,
+				Suggestion:        suggestCodeBridgeIncomplete,
+			}
+		}
+	}
 	if st.Managed && st.ShadowedBy != "" {
 		return doctorResult{
 			Tool:       releases.GridBinaryName,
@@ -580,8 +689,119 @@ func evaluateGrid(ctx context.Context, home string) doctorResult {
 			Suggestion: fmt.Sprintf(suggestPathCollisionFmt, st.ShadowedBy, releases.GridBinaryName, releases.BinDir(home)),
 		}
 	}
-	return doctorResult{
+	if st.Managed && st.GriddPresent && st.GriddShadowedBy != "" {
+		return doctorResult{
+			Tool:              releases.GridBinaryName,
+			Status:            markerWarn,
+			Version:           st.Version,
+			Source:            st.Source,
+			GriddAligned:      boolPtr(true),
+			CodeBridgePresent: boolPtr(st.CodeBridgePresent),
+			OnPath:            true,
+			VersionOK:         true,
+			Suggestion:        fmt.Sprintf(suggestPathCollisionFmt, st.GriddShadowedBy, releases.GriddBinaryName, releases.BinDir(home)),
+		}
+	}
+	res := doctorResult{
 		Tool:      releases.GridBinaryName,
+		Status:    markerOK,
+		Version:   st.Version,
+		Source:    st.Source,
+		OnPath:    true,
+		VersionOK: true,
+	}
+	if st.Managed && st.GriddPresent {
+		res.GriddAligned = boolPtr(true)
+		res.CodeBridgePresent = boolPtr(st.CodeBridgePresent)
+	}
+	return res
+}
+
+func evaluateGridd(ctx context.Context, home string) doctorResult {
+	st := probeGridStatus(ctx, home)
+	if !st.GriddPresent {
+		return doctorResult{
+			Tool:       releases.GriddBinaryName,
+			Status:     markerFail,
+			Suggestion: suggestGriddMissing,
+		}
+	}
+	if !st.GriddAligned {
+		return doctorResult{
+			Tool:         releases.GriddBinaryName,
+			Status:       markerFail,
+			Version:      st.GriddVersion,
+			Source:       st.Source,
+			GriddAligned: boolPtr(false),
+			OnPath:       st.GriddVersionOK,
+			VersionOK:    st.GriddVersionOK,
+			Suggestion:   suggestGriddMisaligned,
+		}
+	}
+	if !st.GriddVersionOK {
+		return doctorResult{
+			Tool:         releases.GriddBinaryName,
+			Status:       markerFail,
+			Source:       st.Source,
+			GriddAligned: boolPtr(true),
+			OnPath:       true,
+			VersionOK:    false,
+			Suggestion:   suggestGriddUnreportable,
+		}
+	}
+	if hasPartialCodeBridge(home, st.ManagedVersion) {
+		return doctorResult{
+			Tool:              releases.GriddBinaryName,
+			Status:            markerFail,
+			Version:           st.GriddVersion,
+			Source:            st.Source,
+			GriddAligned:      boolPtr(true),
+			CodeBridgePresent: boolPtr(false),
+			OnPath:            true,
+			VersionOK:         true,
+			Suggestion:        suggestCodeBridgeIncomplete,
+		}
+	}
+	if st.GriddShadowedBy != "" {
+		return doctorResult{
+			Tool:              releases.GriddBinaryName,
+			Status:            markerWarn,
+			Version:           st.GriddVersion,
+			Source:            st.Source,
+			GriddAligned:      boolPtr(true),
+			CodeBridgePresent: boolPtr(st.CodeBridgePresent),
+			OnPath:            true,
+			VersionOK:         true,
+			Suggestion:        fmt.Sprintf(suggestPathCollisionFmt, st.GriddShadowedBy, releases.GriddBinaryName, releases.BinDir(home)),
+		}
+	}
+	return doctorResult{
+		Tool:              releases.GriddBinaryName,
+		Status:            markerOK,
+		Version:           st.GriddVersion,
+		Source:            st.Source,
+		GriddAligned:      boolPtr(true),
+		CodeBridgePresent: boolPtr(st.CodeBridgePresent),
+		OnPath:            true,
+		VersionOK:         true,
+	}
+}
+
+func evaluateGridDesktop(env func(string) string, home string) doctorResult {
+	st := probeGridDesktopStatus(env, home)
+	if !st.Installed {
+		sug := suggestGridDesktopMissing
+		if st.RefusalNote != "" {
+			sug = fmt.Sprintf("not installed (%s)", st.RefusalNote)
+		}
+		return doctorResult{
+			Tool:       releases.GridDesktopName,
+			Status:     markerFail,
+			Suggestion: sug,
+		}
+	}
+	return doctorResult{
+		Tool:      releases.GridDesktopName,
 		Status:    markerOK,
 		Version:   st.Version,
 		Source:    st.Source,

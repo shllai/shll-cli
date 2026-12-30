@@ -17,7 +17,8 @@ import (
 )
 
 const (
-	installToolNamesRejected = "shll install: tool names are no longer accepted — the toolkit installs as a whole; run 'shll install'"
+	installToolNamesRejected = "shll install: tool names are not accepted (except Grid profiles: grid, gridd, grid-desktop, grid --all) — run 'shll install' for the whole toolkit"
+	allGridInstalledMsg      = "All requested Grid components already installed."
 )
 
 const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
@@ -27,17 +28,24 @@ const tmuxPreviewVersionPlaceholder = "<latest>"
 
 func newInstallCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:   "install",
-		Short: "install every shll tool that isn't already installed",
-		Long: `Install every roster tool that isn't already installed.
+		Use:   "install [grid|gridd|grid-desktop]",
+		Short: "install every shll tool that isn't already installed (or a Grid profile)",
+		Long: `Install every roster tool that isn't already installed, or install an
+independent Grid profile.
 
-shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
+With no arguments, shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
 and installs custom ` + "`shllai/tmux`" + ` (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `) and managed ` + "`shllai/gmux`" + `
 (` + "`libexec/gmux/<ver>/`" + ` + ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `) unconditionally
 (so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid's ` + "`gmux`" + ` engine are active even when stock system
 ` + "`tmux >= 3.8`" + `, ` + "`gmux`" + `, or ` + "`grid`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `
 with zero Homebrew or sudo required.
+
+Independent Grid profiles:
+  shll install grid           standalone Grid CLI only (no gridd, gmux, or tmux)
+  shll install gridd          headless Grid server (matched grid + gridd + code-bridge + gmux)
+  shll install grid-desktop   packaged Grid desktop app (no local CLI, daemon, gmux, or tmux)
+  shll install grid --all     full Grid workstation (grid + gridd + gmux + grid-desktop)
 
 rk-desktop delegates to ` + "`rk desktop install`" + ` and is skipped cleanly with a note on
 unsupported platforms or headless Linux hosts (no DISPLAY / WAYLAND_DISPLAY).
@@ -58,14 +66,30 @@ for that.`,
 			noTrust, _ := cmd.Flags().GetBool(noTrustFlag)
 			noShellSetup, _ := cmd.Flags().GetBool(noShellSetupFlag)
 			noAgentSetup, _ := cmd.Flags().GetBool(noAgentSetupFlag)
-			return runInstall(cmd.Context(), os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr(), dryRun, noTrust, noShellSetup, noAgentSetup, args)
+			all, _ := cmd.Flags().GetBool(allFlag)
+			return runInstallWithOptions(cmd.Context(), os.Getenv, cmd.OutOrStdout(), cmd.ErrOrStderr(), installOptions{
+				dryRun:       dryRun,
+				noTrust:      noTrust,
+				noShellSetup: noShellSetup,
+				noAgentSetup: noAgentSetup,
+				all:          all,
+			}, args)
 		},
 	}
 	cmd.Flags().Bool(dryRunFlag, false, dryRunFlagUsage)
 	cmd.Flags().Bool(noTrustFlag, false, noTrustFlagUsage)
 	cmd.Flags().Bool(noShellSetupFlag, false, noShellSetupFlagUsage)
 	cmd.Flags().Bool(noAgentSetupFlag, false, noAgentSetupFlagUsage)
+	cmd.Flags().Bool(allFlag, false, allFlagUsage)
 	return cmd
+}
+
+type installOptions struct {
+	dryRun       bool
+	noTrust      bool
+	noShellSetup bool
+	noAgentSetup bool
+	all          bool
 }
 
 // noTrustFlag is retained as a compatibility no-op (direct downloads verify
@@ -89,14 +113,28 @@ const noAgentSetupFlag = "no-agent-setup"
 // noAgentSetupFlagUsage is the cobra usage string for --no-agent-setup.
 const noAgentSetupFlagUsage = "skip the automatic agent-setup step at the end of install (wire agent harnesses yourself)"
 
-// runInstall is the implementation seam for `shll install`.
+// runInstall is the default-options implementation seam for `shll install`.
 func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.Writer, dryRun, noTrust, noShellSetup, noAgentSetup bool, args []string) error {
+	return runInstallWithOptions(ctx, env, stdout, stderr, installOptions{
+		dryRun:       dryRun,
+		noTrust:      noTrust,
+		noShellSetup: noShellSetup,
+		noAgentSetup: noAgentSetup,
+	}, args)
+}
+
+func runInstallWithOptions(ctx context.Context, env func(string) string, stdout, stderr io.Writer, opts installOptions, args []string) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_ = noTrust // accepted compatibility no-op
+	_ = opts.noTrust // accepted compatibility no-op
 
-	if len(args) > 0 {
+	sel, err := parseGridProfileArgs("install", opts.all, args)
+	if err != nil {
+		var ec *errExitCode
+		if errors.As(err, &ec) {
+			return err
+		}
 		fmt.Fprintln(stderr, installToolNamesRejected)
 		return errSilent
 	}
@@ -107,12 +145,17 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		return errSilent
 	}
 
+	if sel.active {
+		return runGridProfileInstall(ctx, env, home, stdout, stderr, opts, sel)
+	}
+
 	fmt.Fprintln(stdout, shllSelfInstallNote)
 
 	tmuxSt := probeTmuxStatus(ctx, home)
 	needsTmux := !tmuxSt.Managed
 	gmuxSt := probeGmuxStatus(ctx, home)
 	needsGmux := !gmuxSt.Managed
+	griddRequired := releases.GriddLinkPresent(home)
 
 	var directMissing []Tool
 	var delegatedMissing []Tool
@@ -122,7 +165,8 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	for _, t := range Roster {
 		if t.directManaged() {
 			if t.Name == gridToolName {
-				if !probeGridStatus(ctx, home).Managed {
+				gridSt := probeGridStatus(ctx, home)
+				if !gridSt.Managed || (griddRequired && !gridSt.GriddManaged) {
 					directMissing = append(directMissing, t)
 				}
 				continue
@@ -164,13 +208,13 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	}
 	if directCount == 0 && len(delegatedMissing) == 0 {
 		fmt.Fprintln(stdout, allInstalledMsg)
-		if !dryRun {
-			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), noShellSetup, noAgentSetup)
+		if !opts.dryRun {
+			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), opts.noShellSetup, opts.noAgentSetup)
 		}
 		return nil
 	}
 
-	if dryRun {
+	if opts.dryRun {
 		rows := installDirectPreviewRows(needsTmux, needsGmux, directMissing, delegatedMissing)
 		printInstallPreview(stdout, rows)
 		return nil
@@ -190,7 +234,11 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
 	}
 	for _, t := range directMissing {
-		reqs = append(reqs, releases.InstallRequest{Spec: t.releaseSpec()})
+		spec := t.releaseSpec()
+		if t.Name == gridToolName {
+			spec = releases.GridAutoSpec(griddRequired)
+		}
+		reqs = append(reqs, releases.InstallRequest{Spec: spec})
 	}
 
 	total := len(reqs) + len(delegatedMissing)
@@ -236,7 +284,7 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 		printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
 	}
 
-	runPostInstallSetup(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup)
+	runPostInstallSetup(ctx, env, stdout, stderr, color, opts.noShellSetup, opts.noAgentSetup)
 
 	if anyFailed {
 		return errSilent
@@ -244,21 +292,199 @@ func runInstall(ctx context.Context, env func(string) string, stdout, stderr io.
 	return nil
 }
 
-func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.InstallRequest, total int, progress *progressReporter, stdout, stderr io.Writer, color bool) (succeeded int, anyFailed bool) {
+func runGridProfileInstall(ctx context.Context, env func(string) string, home string, stdout, stderr io.Writer, opts installOptions, sel gridProfileSelection) error {
+	var reqs []releases.InstallRequest
+	var preview []previewRow
+	needLinkGridd := false
+	needDesktop := false
+
+	requireGridd := sel.gridd || releases.GriddLinkPresent(home)
+	if sel.grid || sel.gridd {
+		gridSt := probeGridStatus(ctx, home)
+		if requireGridd {
+			if gridSt.Managed && !gridSt.GriddManaged {
+				griddLibPath := filepath.Join(releases.ToolVersionDir(home, releases.GridBinaryName, gridSt.ManagedVersion), releases.GriddBinaryName)
+				if info, err := os.Stat(griddLibPath); err == nil && info.Mode().IsRegular() {
+					needLinkGridd = true
+					preview = append(preview, previewRow{
+						label: griddToolName,
+						cmd:   "link bin/gridd -> ../libexec/grid/current/gridd",
+					})
+				} else {
+					reqs = append(reqs, releases.InstallRequest{Spec: releases.GridServerSpec()})
+					preview = append(preview, previewRow{
+						label: griddToolName,
+						cmd:   fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(releases.GridTarballPattern, tmuxPreviewVersionPlaceholder), releases.GridRepo),
+					})
+				}
+			} else if !gridSt.Managed {
+				reqs = append(reqs, releases.InstallRequest{Spec: releases.GridServerSpec()})
+				label := gridToolName
+				if sel.gridd {
+					label = griddToolName
+				}
+				preview = append(preview, previewRow{
+					label: label,
+					cmd:   fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(releases.GridTarballPattern, tmuxPreviewVersionPlaceholder), releases.GridRepo),
+				})
+			}
+		} else if !gridSt.Managed {
+			reqs = append(reqs, releases.InstallRequest{Spec: releases.GridClientSpec()})
+			preview = append(preview, previewRow{
+				label: gridToolName,
+				cmd:   fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(releases.GridTarballPattern, tmuxPreviewVersionPlaceholder), releases.GridRepo),
+			})
+		}
+	}
+
+	if sel.gridd {
+		if gmuxSt := probeGmuxStatus(ctx, home); !gmuxSt.Managed {
+			reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
+			preview = append(preview, previewRow{
+				label: releases.GmuxBinaryName,
+				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.GmuxTarballPattern, tmuxPreviewVersionPlaceholder), gmuxPreviewRepo),
+			})
+		}
+	}
+
+	if sel.gridDesktop {
+		deskSt := probeGridDesktopStatus(env, home)
+		if !deskSt.Installed {
+			if prereqErr := releases.CheckGridDesktopPrereq(env); prereqErr != nil {
+				if sel.all && errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) {
+					fmt.Fprintf(stdout, "note: %s skipped — %s\n", gridDesktopToolName, prereqErr)
+				} else {
+					fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, prereqErr)
+					return errSilent
+				}
+			} else {
+				needDesktop = true
+				preview = append(preview, previewRow{
+					label: gridDesktopToolName,
+					cmd:   fmt.Sprintf("download grid-desktop (shllai/%s)", releases.GridRepo),
+				})
+			}
+		}
+	}
+
+	total := len(reqs)
+	if needLinkGridd {
+		total++
+	}
+	if needDesktop {
+		total++
+	}
+
+	if total == 0 {
+		fmt.Fprintln(stdout, allGridInstalledMsg)
+		if !opts.dryRun {
+			runGridProfilePostSetup(ctx, env, home, stdout, stderr, opts, sel)
+		}
+		return nil
+	}
+
+	if opts.dryRun {
+		printInstallPreview(stdout, preview)
+		return nil
+	}
+
+	color := colorEnabled(stdout)
+	start := nowFunc()
+	progress := newProgressReporter(stderr, env)
+	defer progress.remove()
+
+	succeeded := 0
+	anyFailed := false
+	pos := 0
+
+	if needLinkGridd {
+		pos++
+		printToolHeader(stdout, griddToolName, pos, total, color)
+		progress.set(0)
+		if err := releases.LinkGriddAtCurrent(home); err != nil {
+			anyFailed = true
+			fmt.Fprintf(stderr, "shll install: %s: %v\n", griddToolName, err)
+			progress.errorState(pos * 100 / max(total, 1))
+		} else {
+			succeeded++
+			ver, _ := releases.GriddInstalled(home)
+			fmt.Fprintf(stdout, "installed %s %s\n", griddToolName, ver)
+			progress.set(pos * 100 / max(total, 1))
+		}
+	}
+
+	if len(reqs) > 0 {
+		batchOK, batchFail := runDirectInstallBatchOffset(ctx, home, reqs, pos, total, progress, stdout, stderr, color)
+		succeeded += batchOK
+		if batchFail {
+			anyFailed = true
+		}
+		pos += len(reqs)
+	}
+
+	if needDesktop {
+		pos++
+		if pos > 1 {
+			fmt.Fprintln(stdout)
+		}
+		printToolHeader(stdout, gridDesktopToolName, pos, total, color)
+		res, deskErr := releases.InstallGridDesktop(ctx, env, home, releases.ResolvedDesktopRelease{})
+		if deskErr != nil {
+			anyFailed = true
+			fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, deskErr)
+			progress.errorState(pos * 100 / max(total, 1))
+		} else {
+			succeeded++
+			fmt.Fprintf(stdout, "installed %s %s\n", gridDesktopToolName, res.Version)
+		}
+	}
+
+	if total > 0 {
+		if anyFailed {
+			progress.errorState(100)
+		} else {
+			progress.set(100)
+		}
+		fmt.Fprintln(stdout)
+		printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
+	}
+
+	runGridProfilePostSetup(ctx, env, home, stdout, stderr, opts, sel)
+
+	if anyFailed {
+		return errSilent
+	}
+	return nil
+}
+
+func runGridProfilePostSetup(ctx context.Context, env func(string) string, home string, stdout, stderr io.Writer, opts installOptions, sel gridProfileSelection) {
+	hasCLIBins := sel.grid || sel.gridd || isUnderDir(releases.GridDesktopPath(home), home)
+	placed, _ := agentSkillPlacementState(env)
+	hkTool, _ := rosterTool(hexokitToolName)
+	hkPresent := isDirectToolInstalled(ctx, home, hkTool)
+	agentRelevant := (sel.grid || sel.gridd) && (placed || hkPresent)
+
+	if !hasCLIBins && !agentRelevant {
+		return
+	}
+	runPostInstallSetupWithScope(ctx, env, stdout, stderr, colorEnabled(stdout), !hasCLIBins || opts.noShellSetup, opts.noAgentSetup, hasCLIBins, agentRelevant)
+}
+
+func runDirectInstallBatchOffset(ctx context.Context, home string, reqs []releases.InstallRequest, offset, total int, progress *progressReporter, stdout, stderr io.Writer, color bool) (succeeded int, anyFailed bool) {
 	if len(reqs) == 0 {
 		return 0, false
 	}
-	completed := 0
+	completed := offset
 	var progMu sync.Mutex
 
-	progress.set(0)
+	progress.set(completed * 100 / max(total, 1))
 	results := releases.InstallAll(ctx, home, reqs, func(ev releases.InstallEvent) {
 		if ev.Stage != "installed" && ev.Stage != "failed" {
 			return
 		}
 		progMu.Lock()
 		completed++
-		pct := completed * 100 / total
+		pct := completed * 100 / max(total, 1)
 		if ev.Stage == "failed" {
 			progress.errorState(pct)
 		} else {
@@ -268,7 +494,7 @@ func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.Ins
 	})
 
 	for i, res := range results {
-		pos := i + 1
+		pos := offset + i + 1
 		if pos > 1 {
 			fmt.Fprintln(stdout)
 		}
@@ -282,6 +508,10 @@ func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.Ins
 		fmt.Fprintf(stdout, "installed %s %s\n", res.Name, res.Version)
 	}
 	return succeeded, anyFailed
+}
+
+func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.InstallRequest, total int, progress *progressReporter, stdout, stderr io.Writer, color bool) (succeeded int, anyFailed bool) {
+	return runDirectInstallBatchOffset(ctx, home, reqs, 0, total, progress, stdout, stderr, color)
 }
 
 func installDirectPreviewRows(needsTmux, needsGmux bool, directMissing, delegatedMissing []Tool) []previewRow {
@@ -404,52 +634,60 @@ const (
 )
 
 func runPostInstallSetup(ctx context.Context, env func(string) string, stdout, stderr io.Writer, color, noShellSetup, noAgentSetup bool) {
+	runPostInstallSetupWithScope(ctx, env, stdout, stderr, color, noShellSetup, noAgentSetup, true, true)
+}
+
+func runPostInstallSetupWithScope(ctx context.Context, env func(string) string, stdout, stderr io.Writer, color, noShellSetup, noAgentSetup, shellRelevant, agentRelevant bool) {
 	glyph := arrow(color)
 	var lines []string
 
 	// Step 1: shell wiring.
-	w := resolveWiringFact(env)
-	shellGateOpen := w.shellResolved && !w.corrupt && !w.wired
-	switch {
-	case noShellSetup:
-		if shellGateOpen {
-			lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
-		}
-	case !w.shellResolved:
-		fmt.Fprintf(stderr, updateShellSetupUnresolvedFmt+"\n", w.rawShell)
-		if home, err := releases.ManagedHomeWithEnv(env); err == nil {
-			lines = append(lines, fmt.Sprintf(updateExportPathHintFmt, glyph, releases.BinDir(home)))
-		}
-		lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
-	case w.corrupt:
-		fmt.Fprintf(stderr, updateShellSetupCorruptFmt+"\n", w.rcPath)
-		lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
-	case w.wired:
-	default:
-		shell, err := resolveShell(nil, env)
-		if err == nil {
-			err = runShellSetupDefaultWithEnv(env, shell, resolveRcFile(shell, env), false, stdout, stderr)
-		}
-		if err != nil {
-			var ec *errExitCode
-			if errors.As(err, &ec) && ec.msg != "" {
-				fmt.Fprintln(stderr, ec.msg)
+	if shellRelevant {
+		w := resolveWiringFact(env)
+		shellGateOpen := w.shellResolved && !w.corrupt && !w.wired
+		switch {
+		case noShellSetup:
+			if shellGateOpen {
+				lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
 			}
-			fmt.Fprintln(stderr, shellSetupAutoRunWarn)
+		case !w.shellResolved:
+			fmt.Fprintf(stderr, updateShellSetupUnresolvedFmt+"\n", w.rawShell)
+			if home, err := releases.ManagedHomeWithEnv(env); err == nil {
+				lines = append(lines, fmt.Sprintf(updateExportPathHintFmt, glyph, releases.BinDir(home)))
+			}
 			lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
-		} else {
-			lines = append(lines, fmt.Sprintf(execShellReminderFmt, glyph))
+		case w.corrupt:
+			fmt.Fprintf(stderr, updateShellSetupCorruptFmt+"\n", w.rcPath)
+			lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
+		case w.wired:
+		default:
+			shell, err := resolveShell(nil, env)
+			if err == nil {
+				err = runShellSetupDefaultWithEnv(env, shell, resolveRcFile(shell, env), false, stdout, stderr)
+			}
+			if err != nil {
+				var ec *errExitCode
+				if errors.As(err, &ec) && ec.msg != "" {
+					fmt.Fprintln(stderr, ec.msg)
+				}
+				fmt.Fprintln(stderr, shellSetupAutoRunWarn)
+				lines = append(lines, fmt.Sprintf(shellSetupNudgeFmt, glyph))
+			} else {
+				lines = append(lines, fmt.Sprintf(execShellReminderFmt, glyph))
+			}
 		}
 	}
 
 	// Step 2: agent wiring.
-	switch {
-	case noAgentSetup:
-		lines = append(lines, fmt.Sprintf(agentSetupNudgeFmt, glyph))
-	default:
-		if err := runAgentSetup(ctx, env, stdout, stderr, false, false, true); err != nil {
-			fmt.Fprintln(stderr, agentSetupAutoRunWarn)
+	if agentRelevant {
+		switch {
+		case noAgentSetup:
 			lines = append(lines, fmt.Sprintf(agentSetupNudgeFmt, glyph))
+		default:
+			if err := runAgentSetup(ctx, env, stdout, stderr, false, false, true); err != nil {
+				fmt.Fprintln(stderr, agentSetupAutoRunWarn)
+				lines = append(lines, fmt.Sprintf(agentSetupNudgeFmt, glyph))
+			}
 		}
 	}
 

@@ -1892,3 +1892,57 @@ func TestUpdate_XkAliasResolvesWithoutRenameNotice(t *testing.T) {
 		t.Errorf("xk is a non-legacy alias and must not emit a rename notice:\nstdout=%s\nstderr=%s", stdout.String(), stderr.String())
 	}
 }
+
+func TestUpdate_GridProfilesValidationAndAlignment(t *testing.T) {
+	t.Run("--all without grid alone exits 2", func(t *testing.T) {
+		for _, args := range [][]string{{"--all"}, {"gridd", "--all"}, {"grid-desktop", "--all"}, {"grid", "wt", "--all"}} {
+			var stdout, stderr bytes.Buffer
+			cmd := newRootCmd()
+			cmd.SetOut(&stdout)
+			cmd.SetErr(&stderr)
+			cmd.SetArgs(append([]string{"update"}, args...))
+			if code := translateExit(cmd.Execute()); code != usageExitCode {
+				t.Errorf("args=%v exit code = %d, want %d", args, code, usageExitCode)
+			}
+		}
+	})
+
+	t.Run("active gridd keeps grid and gridd aligned and fails closed on legacy archive", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["grid"] = fakeAssetSpec{version: "0.2.0", files: map[string]string{"grid": "grid-legacy-0.2.0"}}
+		startReleaseServer(t, assets, nil, "")
+
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+		defer restoreCL()
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, releases.GridBinaryName, "0.1.0", map[string]string{
+			releases.GridBinaryName:  "grid-0.1.0",
+			releases.GriddBinaryName: "gridd-0.1.0",
+		}, releases.GridServerSpec().Symlinks)
+
+		gridBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
+		griddBin := filepath.Join(releases.BinDir(home), releases.GriddBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == gridBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v0.1.0\n")}
+			}
+			if req.Name == griddBin && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gridd version v0.1.0\n")}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		var stdout, stderr bytes.Buffer
+		err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"grid"})
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("expected fail-closed errSilent on legacy archive with active gridd, got %v", err)
+		}
+		if ver, ok := releases.GriddInstalled(home); !ok || ver != "0.1.0" {
+			t.Fatalf("prior matched pair corrupted: (%q, %v)", ver, ok)
+		}
+	})
+}

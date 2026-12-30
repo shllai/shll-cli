@@ -211,63 +211,104 @@ func probeNormalizedBinaryVersion(ctx context.Context, binPath string) (string, 
 	return ver, true
 }
 
-// gridStatus captures the detected stable Grid installation (managed under
-// SHLL_HOME or system PATH).
+// gridStatus captures the detected stable Grid + Gridd installation (managed
+// under SHLL_HOME or system PATH).
 type gridStatus struct {
-	Installed      bool   // true when grid is found (managed or system PATH)
-	Managed        bool   // true when managed libexec/grid/current, matching bin/grid symlink, and VersionOK hold
-	LinkValid      bool   // true when bin/grid resolves to libexec/grid/<ver>/grid
-	VersionOK      bool   // true when `grid --version` exited 0 and normalized to non-empty version
-	Version        string // normalized `grid --version` output (e.g. "v0.1.0")
-	ManagedVersion string // version dir name from libexec/grid/current when managed layout exists
-	Source         string // releases.GridSourceManaged | releases.GridSourceSystem | ""
-	BinPath        string
-	ShadowedBy     string // non-empty when managed grid exists but another grid precedes shll/bin on PATH
+	Installed         bool   // true when grid is found (managed or system PATH)
+	Managed           bool   // true when managed libexec/grid/current, matching bin/grid symlink, and VersionOK hold
+	LinkValid         bool   // true when bin/grid resolves to libexec/grid/<ver>/grid
+	VersionOK         bool   // true when `grid --version` exited 0 and normalized to non-empty version
+	Version           string // normalized `grid --version` output (e.g. "v0.1.0")
+	ManagedVersion    string // version dir name from libexec/grid/current when managed layout exists
+	Source            string // releases.GridSourceManaged | releases.GridSourceSystem | ""
+	BinPath           string
+	ShadowedBy        string // non-empty when managed grid exists but another grid precedes shll/bin on PATH
+	GriddPresent      bool   // true when bin/gridd exists (via Lstat) or system PATH gridd is found
+	GriddManaged      bool   // true when GriddAligned && GriddVersionOK
+	GriddLinkValid    bool   // true when bin/gridd resolves to libexec/grid/<ver>/gridd
+	GriddAligned      bool   // true when bin/grid and bin/gridd both resolve to libexec/grid/<ver>/
+	GriddVersionOK    bool   // true when `gridd --version` exited 0 and normalized to non-empty version
+	GriddVersion      string // normalized `gridd --version` output
+	GriddBinPath      string
+	GriddShadowedBy   string // non-empty when managed gridd exists but another gridd precedes shll/bin on PATH
+	CodeBridgePresent bool   // true when code-bridge/{grid-code-bridge.vsix,VERSION} exist under libexec/grid/<ver>/
 }
 
-// probeGridStatus inspects shll-managed grid (under home) first and falls back
-// to non-managed PATH grid when no managed grid layout is present.
+// probeGridStatus inspects shll-managed grid/gridd (under home) first and falls
+// back to non-managed PATH grid when no managed grid layout is present.
 func probeGridStatus(ctx context.Context, home string) gridStatus {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
+	griddLink := releases.GriddLinkPresent(home)
+	griddBin := filepath.Join(releases.BinDir(home), releases.GriddBinaryName)
+
 	if managedVer, ok := releases.InstalledVersion(home, releases.GridBinaryName, releases.GridBinaryName); ok {
 		managedBin := filepath.Join(releases.BinDir(home), releases.GridBinaryName)
 		_, linkOK := releases.GridInstalled(home)
+		codeBridge := releases.GridCodeBridgeInstalled(home, managedVer)
 		if linkOK {
 			ver, verOK := probeNormalizedBinaryVersion(ctx, managedBin)
 			shadow := ""
 			if p := proc.Path(releases.GridBinaryName); p != "" && !isUnderDir(p, home) {
 				shadow = p
 			}
-			return gridStatus{
-				Installed:      true,
-				Managed:        verOK,
-				LinkValid:      true,
-				VersionOK:      verOK,
-				Version:        ver,
-				ManagedVersion: managedVer,
-				Source:         releases.GridSourceManaged,
-				BinPath:        managedBin,
-				ShadowedBy:     shadow,
+			st := gridStatus{
+				Installed:         true,
+				Managed:           verOK,
+				LinkValid:         true,
+				VersionOK:         verOK,
+				Version:           ver,
+				ManagedVersion:    managedVer,
+				Source:            releases.GridSourceManaged,
+				BinPath:           managedBin,
+				ShadowedBy:        shadow,
+				GriddPresent:      griddLink,
+				CodeBridgePresent: codeBridge,
 			}
+			if griddLink {
+				_, aligned := releases.GriddInstalled(home)
+				st.GriddLinkValid = aligned
+				st.GriddAligned = aligned
+				st.GriddBinPath = griddBin
+				if p := proc.Path(releases.GriddBinaryName); p != "" && !isUnderDir(p, home) {
+					st.GriddShadowedBy = p
+				}
+				if aligned {
+					gVer, gVerOK := probeNormalizedBinaryVersion(ctx, griddBin)
+					st.GriddVersion = gVer
+					st.GriddVersionOK = gVerOK
+					st.GriddManaged = gVerOK
+				} else if info, statErr := os.Stat(griddBin); statErr == nil && info.Mode().IsRegular() {
+					gVer, gVerOK := probeNormalizedBinaryVersion(ctx, griddBin)
+					st.GriddVersion = gVer
+					st.GriddVersionOK = gVerOK
+				}
+			}
+			return st
 		}
 		// Managed libexec exists, but bin/grid is missing or colliding with a foreign file.
-		return gridStatus{
-			Installed:      true,
-			Managed:        false,
-			LinkValid:      false,
-			VersionOK:      false,
-			ManagedVersion: managedVer,
-			Source:         releases.GridSourceManaged,
-			BinPath:        managedBin,
+		st := gridStatus{
+			Installed:         true,
+			Managed:           false,
+			LinkValid:         false,
+			VersionOK:         false,
+			ManagedVersion:    managedVer,
+			Source:            releases.GridSourceManaged,
+			BinPath:           managedBin,
+			GriddPresent:      griddLink,
+			CodeBridgePresent: codeBridge,
 		}
+		if griddLink {
+			st.GriddBinPath = griddBin
+		}
+		return st
 	}
 
 	if sysPath := proc.Path(releases.GridBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
 		ver, verOK := probeNormalizedBinaryVersion(ctx, sysPath)
-		return gridStatus{
+		st := gridStatus{
 			Installed: true,
 			Managed:   false,
 			VersionOK: verOK,
@@ -275,9 +316,55 @@ func probeGridStatus(ctx context.Context, home string) gridStatus {
 			Source:    releases.GridSourceSystem,
 			BinPath:   sysPath,
 		}
+		if griddLink {
+			st.GriddPresent = true
+			st.GriddBinPath = griddBin
+		} else if sysGridd := proc.Path(releases.GriddBinaryName); sysGridd != "" && !isUnderDir(sysGridd, home) {
+			gVer, gVerOK := probeNormalizedBinaryVersion(ctx, sysGridd)
+			st.GriddPresent = true
+			st.GriddVersion = gVer
+			st.GriddVersionOK = gVerOK
+			st.GriddBinPath = sysGridd
+		}
+		return st
+	}
+
+	if griddLink {
+		return gridStatus{
+			GriddPresent: true,
+			GriddBinPath: griddBin,
+		}
 	}
 
 	return gridStatus{}
+}
+
+// gridDesktopStatus captures the detected packaged Grid desktop app state
+// (statelessly derived from disk).
+type gridDesktopStatus struct {
+	Installed   bool
+	Managed     bool
+	Version     string
+	Source      string
+	RefusalNote string
+	BinPath     string
+}
+
+func probeGridDesktopStatus(env func(string) string, home string) gridDesktopStatus {
+	if ver, ok := releases.GridDesktopInstalled(home); ok {
+		return gridDesktopStatus{
+			Installed: true,
+			Managed:   true,
+			Version:   normalizeVersion(ver),
+			Source:    releases.GridSourceManaged,
+			BinPath:   releases.GridDesktopPath(home),
+		}
+	}
+	st := gridDesktopStatus{}
+	if err := releases.CheckGridDesktopPrereq(env); err != nil {
+		st.RefusalNote = err.Error()
+	}
+	return st
 }
 
 // probeTmuxFeatures queries #{hexokit_features} on binPath using an isolated
@@ -433,6 +520,17 @@ func probeInstalledVersionAny(ctx context.Context, home string, t Tool, hasLegac
 	}
 	if t.Probe != nil {
 		return probeToolInstalledVersion(ctx, t)
+	}
+	if t.Name == gridDesktopToolName {
+		if ver, ok := releases.GridDesktopInstalled(home); ok {
+			return true, changelog.NormalizeVer(ver)
+		}
+		return false, ""
+	}
+	if t.Name == griddToolName {
+		if ver, ok := releases.GriddInstalled(home); ok {
+			return true, changelog.NormalizeVer(ver)
+		}
 	}
 	if home != "" {
 		if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {

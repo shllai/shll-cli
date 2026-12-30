@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -506,7 +507,7 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 			"(`hexokit`, `rk-desktop`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
 		}},
 		{"update", newUpdateCmd().Long, []string{
-			"Valid targets are shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop, gmux.",
+			"Valid targets are shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop, gridd, grid-desktop, gmux.",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
 			"(`hexokit`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
@@ -570,9 +571,9 @@ func TestRosterGridAndManagedGmux_Resolution(t *testing.T) {
 		}
 	}
 
-	// validTargets lists grid in roster order, ends with gmux, and never advertises xk/canary/hexomux.
+	// validTargets lists grid in roster order, ends with gmux, and includes gridd and grid-desktop.
 	vt := validTargets()
-	if !strings.Contains(vt, "rk-desktop, grid, fab-kit") || !strings.HasSuffix(vt, ", gmux") {
+	if !strings.Contains(vt, "rk-desktop, grid, fab-kit") || !strings.Contains(vt, "gridd, grid-desktop, gmux") || !strings.HasSuffix(vt, ", gmux") {
 		t.Errorf("validTargets = %q", vt)
 	}
 	for _, forbidden := range []string{"hexokit-grid", "xk-grid", "hexomux"} {
@@ -622,5 +623,68 @@ func TestSkill_ResolvesGridAndGmux(t *testing.T) {
 	}
 	if !strings.Contains(stderr.String(), "gmux does not support 'skill'") {
 		t.Errorf("runSkill(gmux) stderr = %q", stderr.String())
+	}
+}
+
+func TestGridProfiles_ParseAndResolveTargets(t *testing.T) {
+	if len(Roster) != 9 {
+		t.Fatalf("len(Roster) = %d, want 9", len(Roster))
+	}
+	for _, name := range []string{griddToolName, gridDesktopToolName} {
+		if rosterHas(name) {
+			t.Errorf("%q must not be in Roster", name)
+		}
+	}
+
+	selected, self, _, err := resolveTargets([]string{gridDesktopToolName, griddToolName, gridToolName})
+	if err != nil {
+		t.Fatalf("resolveTargets err = %v", err)
+	}
+	if self {
+		t.Error("selfSelected = true, want false")
+	}
+	if got := toolNames(selected); !slices.Equal(got, []string{"grid", "gridd", "grid-desktop"}) {
+		t.Errorf("selected = %v, want [grid gridd grid-desktop]", got)
+	}
+
+	// Whole-suite mode (no args, --all=false).
+	sel, err := parseGridProfileArgs("install", false, nil)
+	if err != nil || sel.active {
+		t.Fatalf("empty args = (%+v, %v), want active=false, nil", sel, err)
+	}
+
+	// Valid Grid profiles.
+	for _, tc := range []struct {
+		all  bool
+		args []string
+		want gridProfileSelection
+	}{
+		{false, []string{"grid"}, gridProfileSelection{active: true, grid: true}},
+		{false, []string{"gridd"}, gridProfileSelection{active: true, gridd: true}},
+		{false, []string{"grid-desktop"}, gridProfileSelection{active: true, gridDesktop: true}},
+		{true, []string{"grid"}, gridProfileSelection{active: true, grid: true, gridd: true, gridDesktop: true, all: true}},
+		{false, []string{"grid", "grid-desktop"}, gridProfileSelection{active: true, grid: true, gridDesktop: true}},
+	} {
+		got, err := parseGridProfileArgs("install", tc.all, tc.args)
+		if err != nil {
+			t.Fatalf("parseGridProfileArgs(%v, %v) err = %v", tc.all, tc.args, err)
+		}
+		if got != tc.want {
+			t.Errorf("parseGridProfileArgs(%v, %v) = %+v, want %+v", tc.all, tc.args, got, tc.want)
+		}
+	}
+
+	// --all without solely 'grid' -> usage exit 2.
+	for _, args := range [][]string{nil, {"gridd"}, {"grid-desktop"}, {"grid", "hop"}, {"hop"}} {
+		_, err := parseGridProfileArgs("install", true, args)
+		var ec *errExitCode
+		if err == nil || !errors.As(err, &ec) || ec.code != usageExitCode {
+			t.Errorf("parseGridProfileArgs(all=true, %v) = %v, want *errExitCode(%d)", args, err, usageExitCode)
+		}
+	}
+
+	// Non-Grid targets fail fast.
+	if _, err := parseGridProfileArgs("install", false, []string{"hop"}); err == nil {
+		t.Fatal("parseGridProfileArgs(hop) = nil, want error")
 	}
 }

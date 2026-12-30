@@ -442,6 +442,11 @@ func resolveGridTarget(ctx context.Context, home string, tgt checkTarget, source
 func probeGridCheckInstalled(ctx context.Context, home string) (installed string, managed bool) {
 	if home != "" {
 		if managedVer, ok := releases.GridInstalled(home); ok {
+			if releases.GriddLinkPresent(home) {
+				if _, aligned := releases.GriddInstalled(home); !aligned {
+					return changelog.NormalizeVer(managedVer), false
+				}
+			}
 			return changelog.NormalizeVer(managedVer), true
 		}
 	}

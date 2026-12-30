@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll doctor` — read-only per-tool verification (binary on PATH, version, `/Cellar/`-scoped trust, shell-init wired; `rk-desktop` probe; `grid`, `tmux >= 3.8`, and `gmux` (+ `gmuxd`) checks with PATH collision warnings), `OK`/`WARN`/`FAIL` markers, `--json`, any-FAIL→exit-1."
+description: "`shll doctor` — read-only per-tool verification (binary on PATH, version, `/Cellar/`-scoped trust, shell-init wired; `rk-desktop` probe; `grid` + `gridd` alignment/`code-bridge/`, `tmux >= 3.8`, `gmux` (+ `gmuxd`), and `grid-desktop` checks with profile scoping), `OK`/`WARN`/`FAIL` markers, `--json`, any-FAIL→exit-1."
 ---
 # cli/doctor
 
@@ -45,8 +45,13 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 3. **Formula trusted (Homebrew `/Cellar/` installs only)** — `isBrewCellarTool(home, tool)` checks that the tool is not direct-managed under `home` and resolves on `PATH` (via `evalSymlinksFunc`) to a `/Cellar/` path. Only those Homebrew-managed tools check `trust.available && !trust.trusts(tool.Formula)` → **WARN**; direct-managed tools under `<shll-home>` verify SHA256 digests and skip brew trust.
 4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`.
 5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which checks `<home>/libexec/tmux/current/tmux` before non-managed `PATH` `tmux` (preferring `shll-managed` over `system` when both exist) and runs `probeTmuxFeatures(ctx, binPath)` via `internal/proc` (`proc.RunCapturedEnv` with `TMUX=`/`TMUX_PANE=` and bounded `versionTimeout` against an isolated `-S <tmpDir>/probe.sock` server cleaned up via `defer os.RemoveAll(tmpDir)`). `evaluateTmux` sets `OK` when `MeetsFloor` (both `shll-managed` and stock `system >= 3.8` without features), populates `HexokitFeatures` when non-empty, sets `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and sets `FAIL` with `suggestMissing` when missing.
-6. **`grid` (`evaluateGrid`)** — calls `probeGridStatus(ctx, home)` (`src/cmd/shll/direct.go`). Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGridLinkBroken`) when `st.ManagedVersion != "" && !st.LinkValid` (broken or foreign colliding `bin/grid`), `FAIL` (`suggestGridUnreportable`) when `!st.VersionOK`, `WARN` (`suggestPathCollisionFmt`) when managed `grid` is shadowed on `PATH` by a non-shll binary, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy.
-7. **`gmux` (`evaluateGmux`)** — calls `probeGmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which inspects managed `<home>/libexec/gmux/current` + `bin/gmux` first (verifying `releases.GmuxInstalled(home)` for `gmuxd` companion completeness and `os.SameFile` identity, and running `<bin> --version` under `versionTimeout`) and falls back to non-managed `PATH` `gmux`. Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGmuxUnreportable`) when `!st.VersionOK`, `FAIL` (`suggestGmuxDaemonMissing`) when `st.ManagedVersion != "" && !st.DaemonPresent`, `WARN` (`suggestPathCollisionFmt`) when managed `gmux` or `gmuxd` is shadowed on `PATH`, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy; any `FAIL` contributes to `anyFail` (exit 1).
+6. **`grid` (`evaluateGrid`)** — calls `probeGridStatus(ctx, home)` (`src/cmd/shll/direct.go`). Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGridLinkBroken`) when `st.ManagedVersion != "" && !st.LinkValid` (broken or foreign colliding `bin/grid`), `FAIL` (`suggestGridUnreportable`) when `!st.VersionOK`, `WARN` (`suggestPathCollisionFmt`) when managed `grid` is shadowed on `PATH` by a non-shll binary. When `st.Managed && st.GriddPresent`, also validates `st.GriddAligned` (`FAIL` `suggestGriddMisaligned`), `st.GriddVersionOK` (`FAIL` `suggestGriddUnreportable`), `hasPartialCodeBridge` (`FAIL` `suggestCodeBridgeIncomplete`), and `st.GriddShadowedBy` (`WARN` `suggestPathCollisionFmt`), populating `gridd_aligned` and `code_bridge_present` (`*bool`, `omitempty`) on the result.
+7. **`gridd` (`evaluateGridd`) & `grid-desktop` (`evaluateGridDesktop`) — profile-scoped rows**:
+   - `shll doctor grid`: evaluates `[grid]` only (exits `0` on a healthy standalone client without `gridd`, `gmux`, or `tmux`).
+   - `shll doctor gridd`: evaluates `[grid, gridd, gmux]` (`evaluateGridd` checks `GriddPresent`, `GriddAligned`, `GriddVersionOK`, `hasPartialCodeBridge`, and `GriddShadowedBy`; exits `0` on a healthy headless server without `tmux` or `grid-desktop`).
+   - `shll doctor grid-desktop`: evaluates `[grid-desktop]` via `probeGridDesktopStatus` (`OK` when `GridDesktopInstalled` succeeds; `FAIL` with `suggestGridDesktopMissing` or refusal note otherwise).
+   - `shll doctor grid --all`: evaluates `[grid, gridd, gmux, grid-desktop]`. Passing `--all` without `grid` alone returns usage exit `2`; non-Grid positional args return usage exit `2`.
+8. **`gmux` (`evaluateGmux`)** — calls `probeGmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which inspects managed `<home>/libexec/gmux/current` + `bin/gmux` first (verifying `releases.GmuxInstalled(home)` for `gmuxd` companion completeness and `os.SameFile` identity, and running `<bin> --version` under `versionTimeout`) and falls back to non-managed `PATH` `gmux`. Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGmuxUnreportable`) when `!st.VersionOK`, `FAIL` (`suggestGmuxDaemonMissing`) when `st.ManagedVersion != "" && !st.DaemonPresent`, `WARN` (`suggestPathCollisionFmt`) when managed `gmux` or `gmuxd` is shadowed on `PATH`, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy; any `FAIL` contributes to `anyFail` (exit 1).
 
 **Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`hexokit`, `wt`, `tu`, `hop`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `rk-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
 
@@ -134,6 +139,11 @@ suggestGmuxUnreportable         = "installed but 'gmux --version' failed — try
 suggestGmuxDaemonMissing        = "gmuxd companion binary missing — run 'shll install'"                                                            // fixed text
 suggestGridUnreportable         = "installed but 'grid --version' failed — try 'shll update grid' (or 'shll install')"                             // fixed text
 suggestGridLinkBroken           = "managed grid symlink missing or broken — run 'shll install'"                                                    // fixed text
+suggestGriddMissing             = "run 'shll install gridd'"                                                                                       // fixed text
+suggestGriddMisaligned          = "gridd is dangling or misaligned with grid — run 'shll install gridd'"                                           // fixed text
+suggestGriddUnreportable        = "installed but 'gridd --version' failed — try 'shll update gridd'"                                               // fixed text
+suggestCodeBridgeIncomplete     = "incomplete code-bridge/ assets — try 'shll update gridd'"                                                       // fixed text
+suggestGridDesktopMissing       = "run 'shll install grid-desktop'"                                                                                // fixed text
 suggestPathCollisionFmt         = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"                           // (shadowPath, binName, shllBinDir)
 suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. rk desktop install) (t26g)
 suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. rk desktop status) (t26g)
@@ -222,16 +232,18 @@ The array is a marshal of the typed `doctorResult` struct (no hand-built JSON), 
 
 ```go
 type doctorResult struct {
-    Tool            string   `json:"tool"`
-    Status          string   `json:"status"`
-    Version         string   `json:"version"`
-    Source          string   `json:"source,omitempty"`
-    HexokitFeatures []string `json:"hexokit_features,omitempty"`
-    OnPath          bool     `json:"on_path"`
-    VersionOK       bool     `json:"version_ok"`
-    ShellInit       bool     `json:"shell_init"`
-    Wired           bool     `json:"wired"`
-    Suggestion      string   `json:"suggestion"`
+    Tool              string   `json:"tool"`
+    Status            string   `json:"status"`
+    Version           string   `json:"version"`
+    Source            string   `json:"source,omitempty"`
+    HexokitFeatures   []string `json:"hexokit_features,omitempty"`
+    GriddAligned      *bool    `json:"gridd_aligned,omitempty"`
+    CodeBridgePresent *bool    `json:"code_bridge_present,omitempty"`
+    OnPath            bool     `json:"on_path"`
+    VersionOK         bool     `json:"version_ok"`
+    ShellInit         bool     `json:"shell_init"`
+    Wired             bool     `json:"wired"`
+    Suggestion        string   `json:"suggestion"`
 }
 ```
 

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -127,13 +128,16 @@ func SetPlatformForTest(goos, goarch string) (restore func()) {
 
 // ToolSpec describes how a tool is packaged and linked under <shll-home>.
 type ToolSpec struct {
-	Name           string
-	Repo           string
-	Tag            string // optional pinned tag; empty uses /releases/latest redirect
-	Version        string // optional explicit version when Tag is pinned
-	TarballPattern string // e.g. "hexokit-{os}-{arch}.tar.gz" or "grid-{version}-{os}-{arch}.tar.gz"
-	Binaries       []string
-	Symlinks       []SymlinkSpec
+	Name             string
+	Repo             string
+	Tag              string // optional pinned tag; empty uses /releases/latest redirect
+	Version          string // optional explicit version when Tag is pinned
+	TarballPattern   string // e.g. "hexokit-{os}-{arch}.tar.gz" or "grid-{version}-{os}-{arch}.tar.gz"
+	Binaries         []string
+	OptionalBinaries []string // optional executables chmod'd 0755 if present in extracted staging
+	Symlinks         []SymlinkSpec
+	OptionalSymlinks []SymlinkSpec                 // symlinks created only when TargetBin exists in staging
+	ValidateStaging  func(stagingDir string) error // optional post-extract check before AtomicSwap
 }
 
 // ResolvedRelease carries the resolved release tag, normalized version, asset
@@ -501,7 +505,37 @@ func VerifyAndInstall(ctx context.Context, home string, spec ToolSpec, resolved 
 		return InstallResult{}, fmt.Errorf("extract %s: %w", spec.Name, err)
 	}
 
-	if err := AtomicSwap(home, spec.Name, resolved.Version, stagingDir, spec.Symlinks); err != nil {
+	for _, optBin := range spec.OptionalBinaries {
+		if optBin == "" {
+			continue
+		}
+		optPath := filepath.Join(stagingDir, filepath.FromSlash(optBin))
+		info, statErr := os.Stat(optPath)
+		if statErr == nil && info.Mode().IsRegular() && info.Mode()&0o111 == 0 {
+			if chmodErr := os.Chmod(optPath, execFilePerm); chmodErr != nil {
+				return InstallResult{}, fmt.Errorf("chmod %s: %w", optBin, chmodErr)
+			}
+		}
+	}
+
+	if spec.ValidateStaging != nil {
+		if err := spec.ValidateStaging(stagingDir); err != nil {
+			return InstallResult{}, fmt.Errorf("validate %s: %w", spec.Name, err)
+		}
+	}
+
+	symlinks := append([]SymlinkSpec(nil), spec.Symlinks...)
+	for _, optSym := range spec.OptionalSymlinks {
+		if optSym.LinkName == "" || optSym.TargetBin == "" {
+			continue
+		}
+		targetPath := filepath.Join(stagingDir, filepath.FromSlash(optSym.TargetBin))
+		if info, statErr := os.Stat(targetPath); statErr == nil && info.Mode().IsRegular() {
+			symlinks = append(symlinks, optSym)
+		}
+	}
+
+	if err := AtomicSwap(home, spec.Name, resolved.Version, stagingDir, symlinks); err != nil {
 		return InstallResult{}, fmt.Errorf("swap %s: %w", spec.Name, err)
 	}
 	swapped = true
@@ -509,8 +543,12 @@ func VerifyAndInstall(ctx context.Context, home string, spec ToolSpec, resolved 
 }
 
 func resolveExpectedSHA256(ctx context.Context, resolved ResolvedRelease) (string, error) {
+	return resolveExpectedSHA256FromURLs(ctx, resolved.TarballName, []string{resolved.ChecksumsURL, resolved.SHA256SUMSURL})
+}
+
+func resolveExpectedSHA256FromURLs(ctx context.Context, assetName string, urls []string) (string, error) {
 	var errs []string
-	for _, u := range []string{resolved.ChecksumsURL, resolved.SHA256SUMSURL} {
+	for _, u := range urls {
 		if u == "" {
 			continue
 		}
@@ -523,21 +561,21 @@ func resolveExpectedSHA256(ctx context.Context, resolved ResolvedRelease) (strin
 			errs = append(errs, fmt.Sprintf("%s: status %d", path.Base(u), status))
 			continue
 		}
-		digest, found, parseErr := lookupChecksum(string(body), resolved.TarballName)
+		digest, found, parseErr := lookupChecksum(string(body), assetName)
 		if parseErr != nil {
 			return "", fmt.Errorf("%w: malformed checksum in %s for %s: %v",
-				ErrMissingDigest, path.Base(u), resolved.TarballName, parseErr)
+				ErrMissingDigest, path.Base(u), assetName, parseErr)
 		}
 		if found {
 			return digest, nil
 		}
-		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", path.Base(u), resolved.TarballName))
+		errs = append(errs, fmt.Sprintf("%s: missing entry for %s", path.Base(u), assetName))
 	}
 
 	if len(errs) == 0 {
-		return "", fmt.Errorf("%w for %s", ErrMissingDigest, resolved.TarballName)
+		return "", fmt.Errorf("%w for %s", ErrMissingDigest, assetName)
 	}
-	return "", fmt.Errorf("%w for %s (%s)", ErrMissingDigest, resolved.TarballName, strings.Join(errs, "; "))
+	return "", fmt.Errorf("%w for %s (%s)", ErrMissingDigest, assetName, strings.Join(errs, "; "))
 }
 
 func parseHexDigest(raw string) (string, error) {
