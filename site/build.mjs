@@ -25,6 +25,7 @@ import {
   GITHUB_API_ORIGIN,
   GITHUB_OWNER,
   HEXOKIT_ORIGIN,
+  LINEAR_OAUTH_CALLBACK_PATH,
   ROBOTS_TXT,
   buildFallbackMap,
   buildVersionsManifest,
@@ -32,6 +33,7 @@ import {
   isLocallyOwned,
   mergeFloorPaths,
   render404,
+  renderLinearOAuthCallback,
   renderSecurityTxt,
   renderStub,
   uniqueReposFromPolicy,
@@ -204,6 +206,9 @@ async function emitSite({ out, installBytes, linkBytes, manifest, map, agentCopi
   await writeFile(path.join(out, 'robots.txt'), ROBOTS_TXT);
   await mkdir(path.join(out, '.well-known'), { recursive: true });
   await writeFile(path.join(out, '.well-known', 'security.txt'), renderSecurityTxt());
+  const oauthCallbackDest = path.join(out, LINEAR_OAUTH_CALLBACK_PATH);
+  await mkdir(path.dirname(oauthCallbackDest), { recursive: true });
+  await writeFile(oauthCallbackDest, renderLinearOAuthCallback());
 
   return { stubs, tools: Object.keys(manifest.tools).length, agentCopies: agentCopies.size };
 }
