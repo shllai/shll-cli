@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll shell-init <shell>` — single-line idempotent `shll/bin` PATH guard ahead of per-tool init blocks, eval-safety invariants, and deterministic roster ordering."
+description: "`shll shell-init <shell>` — single-line idempotent `shll/bin` PATH guard ahead of per-tool init blocks, eval-safety invariants, and deterministic `Roster` ordering (`wt`, `tu`, `hop`, `hexokit`)."
 ---
 # cli/shell-init
 
@@ -92,7 +92,9 @@ This preserves the eval-safety invariant exactly: stdout consists only of bytes 
 
 ## Composition order
 
-Output is concatenated in `Roster` order. This is deterministic (Spec: Composition Order). Today `hexokit`, `wt`, `tu`, and `hop` produce output; in the roster (`hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`) the four integrators sit at indices `hexokit`@0, `wt`@4, `tu`@6, `hop`@7, so `runShellInit` emits them in ascending-index order: **`hexokit` first, then `wt`, then `tu`, then `hop`**. This order is *intentional*, not incidental — it follows the single roster order every surface inherits, so a composed blob reads in the same order `shll list`/`shll version` present the toolkit. `TestShellInit_DeterministicOrder` asserts byte-identical stdout across two consecutive runs. The roster-order invariant itself is guarded by `TestRosterOrder` — see [cli/commands](/cli/commands.md#hardcoded-tool-roster).
+Output is concatenated in `Roster` order: **`wt`, then `tu`, then `hop`, then `hexokit`**, the four tools that ship shell-init. It follows the [toolkit order](/cli/commands.md#the-toolkit-order), so a composed blob reads in the order `shll list`/`shll version` present the toolkit. `TestShellInit_DeterministicOrder` asserts byte-identical stdout across two consecutive runs; `TestRosterOrder` guards the order itself.
+
+`hop`'s zsh output calls `compdef` and runs before `hexokit`'s, so composition relies on the `compinit` guard in hop v0.2.15 and later. An older `hop` prints `command not found: compdef` when `tu` is absent and `.zshrc` does not load `compinit`.
 
 ## Argv substitution
 
@@ -130,17 +132,17 @@ Exit 2 specifically distinguishes user-error (bad CLI invocation) from runtime f
 
 Covered scenarios:
 
-- `TestShellInit_ZshAllIntegratorsInstalled` — `hexokit`, `wt`, `tu`, and `hop` all installed → roster-ordered concatenation, each block preceded by its `# ── <tool> ──` separator (`# ── hexokit ──`, then hexokit's block, `# ── wt ──`, then wt's block, `# ── tu ──`, then tu's block, `# ── hop ──`, then hop's block), exit 0.
+- `TestShellInit_ZshAllIntegratorsInstalled` — `hexokit`, `wt`, `tu`, and `hop` all installed → roster-ordered concatenation, each block preceded by its `# ── <tool> ──` separator (`# ── wt ──`, then wt's block, `# ── tu ──`, then tu's block, `# ── hop ──`, then hop's block, `# ── hexokit ──`, then hexokit's block), exit 0.
 - `TestShellInit_OnlyTuInstalled` — only `tu` installed → `# ── tu ──` + tu's stdout only; no separator for the uninstalled tools, exit 0.
 - `TestShellInit_OnlyHopInstalled` — only `hop` installed → `# ── hop ──` + hop's stdout only, exit 0.
 - `TestShellInit_OnlyWtInstalled` — only `wt` installed → `# ── wt ──` + wt's stdout (using new `wt shell-init <shell>` argv), exit 0.
 - `TestShellInit_OnlyHexokitCompletionOnly` — only `hexokit` installed, printing completion-only output (an hexokit older than v3.24.6, before the tmux guard shim re-assert) → `# ── hexokit ──` + that output verbatim, empty stderr, exit 0.
-- `TestShellInit_HexokitFailureDropped` — `hexokit shell-init zsh` (first in roster order) errors → no hexokit bytes or separator on stdout, a `shll shell-init: hexokit:` line on stderr, `wt` still composes, exit 1.
+- `TestShellInit_HexokitFailureDropped` — `hexokit shell-init zsh` (last in roster order) errors → no hexokit bytes or separator on stdout, a `shll shell-init: hexokit:` line on stderr, `wt` still composes, exit 1.
 - `TestShellInit_NoIntegratingToolsInstalled` — none installed → empty stdout (no separators), exit 0.
 - `TestShellInit_UnsupportedShell` — `fish` → empty stdout, stderr usage line, exit 2.
 - `TestShellInit_MissingShellArg` — no arg → empty stdout, stderr usage line, exit 2.
-- `TestShellInit_DeterministicOrder` — all four integrators installed → byte-identical output (separators included) across two runs, in roster order (`hexokit`, then `wt`, then `tu`, then `hop`).
-- `TestShellInit_SubToolFailure` — with `wt`, `tu`, `hop` installed, one integrator (`hop shell-init zsh`, last in roster order) errors → its stdout fragment **and its `# ── hop ──` separator** are both dropped, the surviving two emit separator + block in `wt, tu` order, eval-safety holds, exit 1.
+- `TestShellInit_DeterministicOrder` — all four integrators installed → byte-identical output (separators included) across two runs, in roster order (`wt`, then `tu`, then `hop`, then `hexokit`).
+- `TestShellInit_SubToolFailure` — with `wt`, `tu`, `hop` installed, one integrator (`hop shell-init zsh`, last of the three in roster order) errors → its stdout fragment **and its `# ── hop ──` separator** are both dropped, the surviving two emit separator + block in `wt, tu` order, eval-safety holds, exit 1.
 
 ## Design Decisions
 

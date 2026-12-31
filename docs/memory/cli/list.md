@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll list` — toolkit roster with install status, descriptions, and repo links; aligned table + `--json`; reuses the shared `toolInstalled`/`probeToolVersion` probe (PATH `--version` for brew-managed tools, the `rk desktop status` Probe spec for the delegated rk-desktop entry); repo URLs compose from each tool's explicit `Repo` slug — rk-desktop's is `hexokit` (the live repo-slug footgun)."
+description: "`shll list` — toolkit roster with install status, descriptions, and repo links; aligned table + `--json`; reuses the shared `toolInstalled`/`probeToolVersion` probe (PATH `--version` for brew-managed tools, the `hexokit desktop status` Probe spec for the delegated hexokit-desktop entry); repo URLs compose from each tool's explicit `Repo` slug — hexokit-desktop's is `hexokit` (the live repo-slug footgun)."
 ---
 # cli/list
 
@@ -16,20 +16,22 @@ Source: `src/cmd/shll/list.go` (+ `list_test.go`). Reuses the shared install pro
 
 ### Default: aligned table
 
-A shll-first row, then one row per roster tool in `Roster` order (importance-descending with dependency adjacency: `hexokit`, `rk-desktop`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop` — t26g). Columns: **status indicator · name · description · repo URL**. Column-aligned via `text/tabwriter` (`src/cmd/shll/list.go:130`) with the **same writer config as `version`**: minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
+A shll-first row, then one row per roster tool in `Roster` order (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`; see [toolkit order](/cli/commands.md#the-toolkit-order)). Columns: **status indicator · name · description · repo URL**. Column-aligned via `text/tabwriter` (`src/cmd/shll/list.go:130`) with the **same writer config as `version`**: minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
 
 ```
-ok  shll       the manager for the HexoKit toolkit                                                                                                      https://github.com/shllai/shll-cli
-ok  hexokit    HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user and push notifications (rk stays as an alias)  https://github.com/shllai/hexokit
---  rk-desktop HexoKit desktop viewer shell — the macOS companion app, managed via `rk desktop install`/`rk desktop update`                         https://github.com/shllai/hexokit
-ok  fab-kit    Spec-driven workspace & workflow toolkit (the `fab` CLI)                                                                               https://github.com/shllai/fab-kit
-ok  wt         Git worktree management — create, list, open, delete worktrees                                                                         https://github.com/shllai/wt
-ok  idea       Backlog idea management from the terminal                                                                                              https://github.com/shllai/idea
-ok  tu         Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)                                                                 https://github.com/shllai/tu
-ok  hop        Fast directory/project jumping across worktrees                                                                                        https://github.com/shllai/hop
+ok  shll            the manager for the HexoKit toolkit                                                                                                     https://github.com/shllai/shll-cli
+ok  fab-kit         Spec-driven workspace & workflow toolkit (the `fab` CLI)                                                                                https://github.com/shllai/fab-kit
+ok  gig             Agent CLI roster — which agent CLI, model and effort plays each role, and how to start it                                               https://github.com/shllai/gig
+ok  wt              Git worktree management — create, list, open, delete worktrees                                                                          https://github.com/shllai/wt
+ok  idea            Backlog idea management from the terminal                                                                                               https://github.com/shllai/idea
+ok  tu              Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)                                                                  https://github.com/shllai/tu
+ok  hop             Fast directory/project jumping across worktrees                                                                                         https://github.com/shllai/hop
+ok  grid            Grid — mixed-surface workspace dashboard on gmux (side-by-side with HexoKit)                                                            https://github.com/shllai/grid
+ok  hexokit         HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user and push notifications (rk stays as an alias)      https://github.com/shllai/hexokit
+--  hexokit-desktop HexoKit desktop viewer shell — the macOS companion app, managed via `hexokit desktop install`/`hexokit desktop update`                  https://github.com/shllai/hexokit
 ```
 
-(The example shows the non-TTY ASCII status markers and `rk-desktop` missing; on a color-enabled terminal the status cells are the green `✓` / red `✗` glyphs. rk-desktop's status comes from its delegated `rk desktop status` probe — no `--version` surface exists — and its repo column is `.../hexokit`, not `.../rk-desktop` (see [The repo-slug footgun](#the-repo-slug-footgun)). An install whose binary is on PATH only as `rk` or `run-kit` is shown *installed* via the [legacy-name probe fallback](/cli/version.md#the-legacy-name-path-probe-fallback), under the display name `hexokit`.)
+(The example shows the non-TTY ASCII status markers and `hexokit-desktop` missing; on a color-enabled terminal the status cells are the green `✓` / red `✗` glyphs. hexokit-desktop's status comes from its delegated `hexokit desktop status` probe — no `--version` surface exists — and its repo column is `.../hexokit`, not `.../hexokit-desktop` (see [The repo-slug footgun](#the-repo-slug-footgun)). An install whose binary is on PATH only as `rk` or `run-kit` is shown *installed* via the [legacy-name probe fallback](/cli/version.md#the-legacy-name-path-probe-fallback), under the display name `hexokit`.)
 
 - **A shll-first self-row (bb7r, 6sn4).** `list` prepends a `shll` row using the **plain installed marker** (`ok` / green `✓` — the *same* rendering as an installed tool, NOT a distinct "self" marker: maximum visual uniformity was chosen), the manager description `"the manager for the HexoKit toolkit"`, and the repo URL `https://github.com/shllai/shll-cli`. shll is always present (it is the running binary), so the marker is always installed — see [The prepended shll-first row](#the-prepended-shll-first-row). There are `len(Roster)+1` rows.
 - The repo column is the full `https://github.com/shllai/<Repo>` URL, built by `repoURL(t)` (the single URL-composition point — see [The repo-slug footgun](#the-repo-slug-footgun) below). For the shll row it is `repoURL(shllSelf)` → `https://github.com/shllai/shll-cli`.
@@ -54,8 +56,8 @@ ok  hop        Fast directory/project jumping across worktrees                  
     "installed": true
   },
   {
-    "name": "rk-desktop",
-    "description": "HexoKit desktop viewer shell — the macOS companion app, managed via `rk desktop install`/`rk desktop update`",
+    "name": "hexokit-desktop",
+    "description": "HexoKit desktop viewer shell — the macOS companion app, managed via `hexokit desktop install`/`hexokit desktop update`",
     "repo": "https://github.com/shllai/hexokit",
     "installed": false
   }
@@ -63,7 +65,7 @@ ok  hop        Fast directory/project jumping across worktrees                  
 ```
 
 - **The first object is the shll-first object (bb7r, 6sn4):** `name:"shll"`, the manager description, `repo:"https://github.com/shllai/shll-cli"`, `installed:true` (shll is the running binary), and — uniquely — `self:true`. The `self` field is `json:"self,omitempty"`, so it is **absent on every managed roster tool** and present (`true`) only on shll. A scripting consumer driving installs recovers exactly the managed set with `select(.self != true)` (the managed tools have no `self` key, so the filter keeps them; the shll object has `self:true`, so the filter drops it). There are `len(Roster)+1` objects. See [The prepended shll-first row](#the-prepended-shll-first-row).
-- `repo` is the **full resolved URL** (not the bare slug), so consumers don't re-derive it and it matches what the table column shows — hexokit's and rk-desktop's are both `https://github.com/shllai/hexokit` (their explicit `Repo` — for rk-desktop not its `Name`). `installed` is the shared `toolInstalled` probe result (the PATH `--version` probe for brew-managed tools, the delegated Probe spec for rk-desktop). The serialized struct is `listItem` (`src/cmd/shll/list.go:42`), whose `Self bool `json:"self,omitempty"`` field marks the shll object (bb7r).
+- `repo` is the **full resolved URL** (not the bare slug), so consumers don't re-derive it and it matches what the table column shows — hexokit's and hexokit-desktop's are both `https://github.com/shllai/hexokit` (their explicit `Repo` — for hexokit-desktop not its `Name`). `installed` is the shared `toolInstalled` probe result (the PATH `--version` probe for brew-managed tools, the delegated Probe spec for hexokit-desktop). The serialized struct is `listItem` (`src/cmd/shll/list.go:42`), whose `Self bool `json:"self,omitempty"`` field marks the shll object (bb7r).
 - Emitted via a `json.Encoder` (`writeListJSON`, `src/cmd/shll/list.go:174`) configured with `SetEscapeHTML(false)`, `SetIndent("", "  ")` (2-space indent), and `enc.Encode` (which appends a single trailing newline). **`SetEscapeHTML(false)` is load-bearing:** the default `encoding/json` encoder escapes `&`/`<`/`>` to their JSON `\uXXXX` Unicode-escape forms (`&` → the six characters `&`, `<` → `<`, `>` → `>` — **not** HTML entities like `&amp;`), which would mangle fab-kit's `"Spec-driven workspace & workflow toolkit"` in the raw `--json` bytes and diverge from the table column. Disabling it keeps the literal characters so the scripting output stays legible and matches the table. It remains valid JSON either way (a decoder turns `&` back into `&`); this is purely about the human-readable raw form. Guarded by `TestList_JSON`, which asserts the escaped `&` is **absent** from the raw bytes and the literal `workspace & workflow` is **present**.
 - **Plain JSON only** — no ANSI, no table framing, regardless of TTY. `TestList_JSON` asserts no `\x1b[` escapes and a trailing newline.
 
@@ -89,7 +91,7 @@ The self-row exists **for discoverability**: a newcomer running `shll list` (or 
 
 ## The install probe (shared `toolInstalled`)
 
-`list` reuses the **same install probe as `version`** — `toolInstalled(ctx, tool) bool` (`src/cmd/shll/version.go:192`), which layers on the single `probeToolVersion` call (`src/cmd/shll/version.go:94`). For a brew-managed tool that is the bounded `<tool> --version` PATH invocation via `proc.Run` (Constitution I — subprocess via `internal/proc`), capped by `versionTimeout` (2s per tool, reused from `version`), treating **ANY** error (`proc.ErrNotFound` for a missing binary, non-zero exit, timeout) as not-installed. For the delegated rk-desktop entry the same helper runs the `Probe` spec (`rk desktop status`, parsing the `Installed:` line) instead — rk-desktop ships no `--version` surface (t26g).
+`list` reuses the **same install probe as `version`** — `toolInstalled(ctx, tool) bool` (`src/cmd/shll/version.go:192`), which layers on the single `probeToolVersion` call (`src/cmd/shll/version.go:94`). For a brew-managed tool that is the bounded `<tool> --version` PATH invocation via `proc.Run` (Constitution I — subprocess via `internal/proc`), capped by `versionTimeout` (2s per tool, reused from `version`), treating **ANY** error (`proc.ErrNotFound` for a missing binary, non-zero exit, timeout) as not-installed. For the delegated hexokit-desktop entry the same helper runs the `Probe` spec (`hexokit desktop status`, parsing the `Installed:` line) instead — hexokit-desktop ships no `--version` surface (t26g).
 
 This is the **install-mechanism-agnostic** notion of "installed = runnable" — **NOT** the brew `isInstalled` probe (`src/cmd/shll/brew.go`) that `install`/`update` use. `list` answers "is this tool runnable?", not "is this formula brew-installed?". Sharing the helper means there is exactly one place that defines "installed = runnable", consumed by `version`, `list`, and `doctor` — PATH-based for brew-managed tools, Probe-spec-based for the delegated entry. See [cli/version §The shared install probe](/cli/version.md#the-shared-install-probe).
 
@@ -108,11 +110,11 @@ The color decision is computed once by `writeListTable` via `colorEnabled(w)` (`
 
 ## The repo-slug footgun
 
-`Tool.Repo` is stored **explicitly** on the roster (not derived from `Name`) — and the divergence it guards is **live** for both `shll` (`Repo: "shll-cli"`, `shllai/shll-cli`) and `rk-desktop` (`Repo: "hexokit"`, `shllai/hexokit`, which has no repo of its own), so `Name`-derived URLs would emit dead links (`https://github.com/shllai/rk-desktop`, `https://github.com/shllai/rk`). `Name == Repo` holds for every other entry, hexokit included. (The `legacyAliases`/`LegacyNames` machinery, not `Repo`, carries the `rk`/`run-kit` compatibility surface — see [cli/commands §legacy names](/cli/commands.md#legacy-names-rk-run-kit).)
+`Tool.Repo` is stored **explicitly** on the roster (not derived from `Name`) — and the divergence it guards is **live** for both `shll` (`Repo: "shll-cli"`, `shllai/shll-cli`) and `hexokit-desktop` (`Repo: "hexokit"`, `shllai/hexokit`, which has no repo of its own), so `Name`-derived URLs would emit dead links (`https://github.com/shllai/hexokit-desktop`, `https://github.com/shllai/rk`). `Name == Repo` holds for every other entry, hexokit included. (The `legacyAliases`/`LegacyNames` machinery, not `Repo`, carries the `rk`/`run-kit` compatibility surface — see [cli/commands §legacy names](/cli/commands.md#legacy-names-rk-run-kit).)
 
 `repoURL(t)` (`src/cmd/shll/list.go:119`) = `githubOrgBase + t.Repo` is the **single URL-composition point**, so the table column and the JSON `repo` field can never drift. The shll-first row also routes through it (`repoURL(shllSelf)` → `https://github.com/shllai/shll-cli`), so shll's repo link cannot drift either. `githubOrgBase` (`"https://github.com/shllai/"`, `src/cmd/shll/tools.go`) is a named constant — no open-coded URL prefix at any call site (code-quality.md). See [cli/commands §Hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster) for the `Tool` struct's `Description`/`Repo` fields and roster invariants.
 
-Regression-guarded by `TestList_RepoLinks`, which asserts every row's repo column is `https://github.com/shllai/<Repo>`, that `hexokit` resolves to `.../hexokit`, **and** that the pre-rename `.../run-kit` slug and any dead `.../rk*` link (`.../rk`, `.../rk-desktop`) are *absent*. rk-desktop's row resolves to `.../hexokit` through the same per-row assertion — the explicit `Repo` field doing its job.
+Regression-guarded by `TestList_RepoLinks`, which asserts every row's repo column is `https://github.com/shllai/<Repo>`, that `hexokit` resolves to `.../hexokit`, **and** that the pre-rename `.../run-kit` slug and any dead `.../rk*` link (`.../rk`, `.../hexokit-desktop`) are *absent*. hexokit-desktop's row resolves to `.../hexokit` through the same per-row assertion — the explicit `Repo` field doing its job.
 
 ## Constitution VII justification
 
@@ -122,18 +124,18 @@ Regression-guarded by `TestList_RepoLinks`, which asserts every row's repo colum
 >
 > It is also **not a per-tool concern** (Constitution IV): the value is the cross-tool aggregation, which is exactly what shll exists for. And the roster it iterates is **single-sourced** with what `install`/`update`/`version`/`shell-init` consume (the same `Roster` slice), so `list` cannot drift from what's actually managed — the task's explicit anti-drift requirement.
 >
-> *Rejected*: `version --verbose --json` (would break version's frozen plain-text bug-report contract, or just be `list` in disguise); deriving the repo URL from `Name` alone (ships dead `shllai/rk` or `shllai/rk-desktop` links); runtime tool discovery (Constitution III — the hardcoded roster is the contract).
+> *Rejected*: `version --verbose --json` (would break version's frozen plain-text bug-report contract, or just be `list` in disguise); deriving the repo URL from `Name` alone (ships dead `shllai/rk` or `shllai/hexokit-desktop` links); runtime tool discovery (Constitution III — the hardcoded roster is the contract).
 
 ## Spec-locked Design Decisions for this subcommand
 
 ### #1 Reuse the version-style probe, not the brew probe
 
-> *Why*: install-mechanism-agnostic, matches `version`/`shell-init` semantics; `doctor` reuses the same helper. The shared helper itself branches on the tool's install seam — the `<tool> --version` PATH probe for brew-managed tools, the `Probe` spec for the delegated rk-desktop entry (t26g).
+> *Why*: install-mechanism-agnostic, matches `version`/`shell-init` semantics; `doctor` reuses the same helper. The shared helper itself branches on the tool's install seam — the `<tool> --version` PATH probe for brew-managed tools, the `Probe` spec for the delegated hexokit-desktop entry (t26g).
 > *Rejected*: the brew `isInstalled` probe (couples "installed" to Homebrew; `install`/`update` use it, but `list` answers "is it runnable").
 
 ### #2 Repo slug stored explicitly on the roster
 
-> *Why*: a binary-name/repo-slug divergence ships a dead link if the URL is derived from `Name` alone (neither `github.com/shllai/rk` nor `.../rk-desktop` is a tool's source repo, and `shll` lives in `shllai/shll-cli`). Both `shll` (`Repo: "shll-cli"`) and `rk-desktop` (`Repo: "hexokit"`) are live divergences.
+> *Why*: a binary-name/repo-slug divergence ships a dead link if the URL is derived from `Name` alone (neither `github.com/shllai/rk` nor `.../hexokit-desktop` is a tool's source repo, and `shll` lives in `shllai/shll-cli`). Both `shll` (`Repo: "shll-cli"`) and `hexokit-desktop` (`Repo: "hexokit"`) are live divergences.
 > *Rejected*: deriving the URL from `Name` alone.
 
 ### #3 Bare JSON array top-level
@@ -153,13 +155,13 @@ Regression-guarded by `TestList_RepoLinks`, which asserts every row's repo colum
 
 ## Test seam
 
-`list_test.go` installs a fake via `installFakeRunner(t, f)` and uses `listFake(installed map[string]bool)` — a per-tool canned-response fake keyed off `req.Name`: a brew-managed tool matches the `--version` arg (installed → success; absent → `proc.ErrNotFound`, mirroring `exec.LookPath` when the binary is missing), and rk-desktop's delegated probe (`rk desktop status`) answers from the same map with an `Installed:` line — a version when installed, the spec's absent value otherwise. `allInstalled()` builds the full-roster installed map. `runList` is driven directly with a `bytes.Buffer`. Mirrors `version_test.go` conventions. (The same package also carries the shared `isRkDesktopProbe`/`rkDesktopStatusResult` fake helpers in `update_test.go`, used by the update/doctor rk-desktop scenarios; there are no `TestList_RkDesktop*` tests — rk-desktop's row is covered by the roster-index-paired assertions below plus `listFake`'s delegated-probe branch, and by `version_test.go`'s `TestVersion_RkDesktopRow` for the shared probe.)
+`list_test.go` installs a fake via `installFakeRunner(t, f)` and uses `listFake(installed map[string]bool)` — a per-tool canned-response fake keyed off `req.Name`: a brew-managed tool matches the `--version` arg (installed → success; absent → `proc.ErrNotFound`, mirroring `exec.LookPath` when the binary is missing), and hexokit-desktop's delegated probe (`hexokit desktop status`) answers from the same map with an `Installed:` line — a version when installed, the spec's absent value otherwise. `allInstalled()` builds the full-roster installed map. `runList` is driven directly with a `bytes.Buffer`. Mirrors `version_test.go` conventions. (The same package also carries the shared `isRkDesktopProbe`/`rkDesktopStatusResult` fake helpers in `update_test.go`, used by the update/doctor hexokit-desktop scenarios; there are no `TestList_RkDesktop*` tests — hexokit-desktop's row is covered by the roster-index-paired assertions below plus `listFake`'s delegated-probe branch, and by `version_test.go`'s `TestVersion_RkDesktopRow` for the shared probe.)
 
 Scenarios (`src/cmd/shll/list_test.go`):
 
 - `TestList_AllInstalled` — `len(Roster)+1` rows: row 0 is the shll-first row (installed marker, `shllSelf.Name`, `shllSelf.Description`, `https://github.com/shllai/shll-cli`), then the roster in order (offset by 1), each carrying the installed ASCII marker (non-TTY path).
 - `TestList_SomeMissing` — `hexokit`'s `--version` fails (and the legacy `rk`/`run-kit` fallbacks are likewise absent) → its row shows the `--` missing marker while `hop` shows `ok`; `runList` returns nil (must never error on a missing tool). (Rows are matched by name field, robust to the shll-first prepend.)
-- `TestList_RepoLinks` — every row's repo column is `https://github.com/shllai/<Repo>`; `hexokit` resolves to `.../hexokit`; the `.../run-kit` slug and the dead `.../rk*` links are absent (the 404 regression guard). rk-desktop's row resolves to `.../hexokit` via its explicit `Repo` — the live divergence the field exists for.
+- `TestList_RepoLinks` — every row's repo column is `https://github.com/shllai/<Repo>`; `hexokit` resolves to `.../hexokit`; the `.../run-kit` slug and the dead `.../rk*` links are absent (the 404 regression guard). hexokit-desktop's row resolves to `.../hexokit` via its explicit `Repo` — the live divergence the field exists for.
 - `TestList_JSON` — `--json` is valid JSON, `len == len(Roster)+1`; **object 0 is the shll-first object** (`name == shllSelf.Name`, `self:true`, `installed:true`, manager description, `repo == https://github.com/shllai/shll-cli`); the managed-tool objects follow in roster order (offset by 1), each with `self == false` (the `omitempty` field absent — the raw bytes contain exactly one `"self"` key), correct per-field `name`/`description`/`repo`/`installed` reflecting the probe (hexokit missing); trailing newline, no ANSI, and the HTML-escaped `&` is absent while the literal `workspace & workflow` is present (the `SetEscapeHTML(false)` guard).
 - `TestList_NoANSI_Plain` — default output to a `bytes.Buffer` (non-TTY) has no `\x1b[` escapes.
 - `TestList_Order` — JSON: `len == len(Roster)+1`, position 0 is the shll-first object, then the roster entries index-paired to the live `Roster` (offset by 1), so a reorder moves expected and actual in lockstep (no edit needed — matching `version_test.go`).

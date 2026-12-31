@@ -6,7 +6,7 @@ description: "`shll uninstall` — Brew-free removal of the whole toolkit or ind
 
 `shll uninstall [grid|gridd|grid-desktop]` removes either the HexoKit toolkit as a whole or an independent Grid profile:
 
-- **Whole-suite (`shll uninstall`)**: removes direct-installed roster tools (including `grid` + `bin/gridd`), managed `tmux`, managed `gmux` (`gmux`, `gmuxd`), managed Linux `grid-desktop` under `<shll-home>/libexec/grid-desktop/`, `shll` itself, and any remaining legacy `sahil87/tap/*` Homebrew formulas when `brew` is present.
+- **Whole-suite (`shll uninstall`)**: removes direct-installed roster tools (including `grid` + `bin/gridd`), `hexokit-tmux` (the managed tmux), managed `gmux` (`gmux`, `gmuxd`), managed Linux `grid-desktop` under `<shll-home>/libexec/grid-desktop/`, `shll` itself, and any remaining legacy `sahil87/tap/*` Homebrew formulas when `brew` is present.
 - **Independent Grid profiles** (`--dry-run`, `--yes`/`-y`, `--all`, and non-TTY confirmation guard):
   - `shll uninstall grid`: removes `bin/grid` and `libexec/grid/` when `gridd` is absent; retains `grid` with `retainedGridNote` when `releases.GriddLinkPresent(home)` is true.
   - `shll uninstall gridd`: removes only the `bin/gridd` symlink via `releases.RemoveManagedSymlink(home, "grid", "gridd")`, retains `bin/grid` and `libexec/grid/` with `retainedGridCLINote` (gated on `griddPresent`, so absent `gridd` prints `Nothing to uninstall.`), and removes managed `gmux` only when `hasWholeSuiteToolsForGmux(home)` is false (retaining `gmux` with `retainedGmuxNote` when unrelated whole-suite tools are installed).
@@ -20,9 +20,9 @@ Source: `src/cmd/shll/uninstall.go`, removal helpers in `src/internal/releases/l
 ## Inventory and removal order
 
 - `parseGridProfileArgs("uninstall", opts.all, args)` rejects `--all` without `grid` alone as usage exit `2` and fails fast on non-Grid positional arguments with `uninstallToolNamesRejected` (`errSilent`, exit 1).
-- Resolves `<shll-home>` via `releases.ManagedHome()`. Whole-suite collects direct targets (`collectDirectUninstallTargets`) in reverse `Roster` order (cleaning `bin/grid` and `bin/gridd` for `grid`), followed by managed `grid-desktop` (under `libexec/grid-desktop`), managed `tmux`, managed `gmux` (`bin/gmux`, `bin/gmuxd`), and `shll` itself (checking both `libexec/<tool>` and `<home>/bin/shll`). Profile mode delegates to `runGridProfileUninstall`.
-- Queries `installedTapFormulae(ctx, suiteFormulae())`, which runs a single quiet `checkLegacyBrewTap(ctx)` (`brew tap` via `proc.RunCapturedEnv` with `HOMEBREW_NO_AUTO_UPDATE=1`) before any per-formula probe: absent `brew` (`proc.ErrNotFound`) or an untapped `sahil87/tap` returns an empty inventory with zero `brew list` calls; when `sahil87/tap` is tapped, collects remaining `sahil87/tap/*` formulas in reverse roster order with `shllFormula` last. Unreadable Homebrew inventory (`brew tap` or `brew list` failure) aborts before any removal (`errSilent`, exit 1). (371o)
-- `rk-desktop` is skipped with separate guidance (`Quit the desktop app first. On Linux, run 'rk desktop uninstall' before removing the suite. On macOS, move HexoKit.app to the Trash.`).
+- Resolves `<shll-home>` via `releases.ManagedHome()`. Whole-suite collects direct targets (`collectDirectUninstallTargets`) in reverse [toolkit order](/cli/commands.md#the-toolkit-order) (`directUninstallTarget`): `hexokit`, `grid-desktop` (under `libexec/grid-desktop`), `grid` (cleaning `bin/grid` and `bin/gridd`), `gmux` (`bin/gmux`, `bin/gmuxd`), `hexokit-tmux` (`libexec/tmux`, `bin/tmux`), `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`, then `shll` itself (checking both `libexec/<tool>` and `<home>/bin/shll`). Profile mode delegates to `runGridProfileUninstall`.
+- Queries `installedTapFormulae(ctx, suiteFormulae())`, which runs a single quiet `checkLegacyBrewTap(ctx)` (`brew tap` via `proc.RunCapturedEnv` with `HOMEBREW_NO_AUTO_UPDATE=1`) before any per-formula probe: absent `brew` (`proc.ErrNotFound`) or an untapped `sahil87/tap` returns an empty inventory with zero `brew list` calls; when `sahil87/tap` is tapped, collects remaining `sahil87/tap/*` formulas in reverse `Roster` order with `shllFormula` last; the `hexokit-desktop` guidance line and the "not installed" lines follow the same reversed walk. In a mixed Homebrew and direct install, the direct targets (a direct `shll` included) are removed before the `brew uninstall` call, so the combined sequence is not strictly reverse. Unreadable Homebrew inventory (`brew tap` or `brew list` failure) aborts before any removal (`errSilent`, exit 1). (371o)
+- `hexokit-desktop` is skipped with separate guidance (`Quit the desktop app first. On Linux, run 'hexokit desktop uninstall' before removing the suite. On macOS, move HexoKit.app to the Trash.`).
 - When zero direct or Homebrew targets exist, prints `Nothing to uninstall.` and exits 0.
 
 ## Preview, confirmation, execution & verification
@@ -45,5 +45,5 @@ Source: `src/cmd/shll/uninstall.go`, removal helpers in `src/internal/releases/l
 ## Cross-references
 
 - Layout removal helpers: [`internal/releases`](/internal/releases.md).
-- Roster order and `suiteFormulae`: [`cli/commands`](/cli/commands.md).
+- Toolkit order and `suiteFormulae`: [`cli/commands`](/cli/commands.md).
 - Reinstall bootstrap: [`ci/install-bootstrap`](/ci/install-bootstrap.md).

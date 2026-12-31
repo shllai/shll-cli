@@ -11,17 +11,24 @@ Source: `src/cmd/shll/version.go`. Uses the shared brew helpers in `src/cmd/shll
 ## Output shape
 
 ```
-shll        v0.1.0
-hexokit     v0.1.0
-rk-desktop  v0.1.0
-fab-kit     v0.1.0
-wt          v0.1.0
-idea        not installed
-tu          v0.1.0
-hop         v0.1.0
+shll            v0.1.0
+fab-kit         v0.1.0
+gig             v0.1.0
+wt              v0.1.0
+idea            not installed
+tu              v0.1.0
+hop             v0.1.0
+hexokit-tmux    3.8a-hk1
+gmux            v0.1.0
+grid            v0.1.0
+gridd           not installed
+grid-desktop    not installed
+hexokit         v0.1.0
+hexokit-desktop v0.1.0
 ```
 
-- **Exactly `len(Roster)+4` rows** (`shll`, each `Roster` entry in order including `grid`, `gmux`, `gridd`, and `grid-desktop`). `version` output is order-agnostic in test (assertions are index-paired to `Roster`, so reorder moves expected and actual in lockstep); only this example's ordering reflects the slice. The `hexokit` row displays `hexokit` regardless of whether the primary `hexokit --version` probe or a legacy `rk --version` / `run-kit --version` fallback succeeded (see [The legacy-name PATH-probe fallback](#the-legacy-name-path-probe-fallback)). The `rk-desktop` row's value comes from the delegated `rk desktop status` probe's `Installed:` line, fed through the same `normalizeVersion` pipeline as every other row (see [The shared install probe](#the-shared-install-probe)). See [cli/commands](/cli/commands.md#hardcoded-tool-roster).
+- **One row for `shll` and one per `toolkitOrder()` entry**, in [toolkit order](/cli/commands.md#the-toolkit-order), each named by `tool.label()`. The `hexokit` row displays `hexokit` whether the primary `hexokit --version` probe or a legacy `rk --version` / `run-kit --version` fallback succeeded (see [The legacy-name PATH-probe fallback](#the-legacy-name-path-probe-fallback)). The `hexokit-desktop` row's value comes from the delegated `hexokit desktop status` probe's `Installed:` line, fed through the same `normalizeVersion` pipeline as other rows (see [The shared install probe](#the-shared-install-probe)). See [cli/commands](/cli/commands.md#hardcoded-tool-roster).
+- **The `hexokit-tmux` row reports the shll-managed tmux only**, verbatim from `tmux -V` with no `v` prefix (e.g. `3.8a-hk1`), and starts no tmux server. It reads `not installed` when no managed build exists, even with a system tmux on `PATH`.
 - Column-aligned via `text/tabwriter` (`src/cmd/shll/version.go:57`) — minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
 - When a row's probed output (`--version` stdout, or the delegated probe's synthetic `<Name> version <value>` line) contains a SemVer-shaped token, the row is normalized to a `v`-prefixed token (e.g. `v1.9.4`). When no such token is present, the row falls through the prefix-strip and raw-passthrough branches and may emit a non-`v` string (e.g. `dev`, or an unparseable banner verbatim) — see the `normalizeVersion` pipeline below for the full contract.
 - **Plain text only.** No ANSI escapes, no JSON, no colors. The output is meant to paste cleanly into bug reports.
@@ -32,8 +39,9 @@ hop         v0.1.0
 
 1. Construct a `tabwriter.Writer` over stdout.
 2. Write `shll\t<normalizeVersion(version)>\n` first, where `version` is the package-level variable (see Ldflags injection below). The shll row goes through the same normalizer as roster rows, so the column is uniform.
-3. For each tool in `Roster` (in order, including `grid`), write `<tool.Name>\t<toolVersion(ctx, tool)>\n`.
-4. Append `gmux\t<gmuxVersion(ctx)>\n`, `gridd\t<griddVersion(ctx, home)>\n`, and `grid-desktop\t<gridDesktopVersion(home)>\n`:
+3. For each tool in `toolkitOrder()`, write `<tool.label()>\t<versionCell>\n`. `versionCell` picks the resolver: `managedTmuxVersion` for tmux, the `gmux`, `gridd` and `grid-desktop` probes below, and `toolVersion(ctx, tool)` for the rest.
+4. The non-default resolvers:
+   - `managedTmuxVersion(ctx, home)` reads `releases.InstalledVersion` and runs `tmux -V` on that managed binary (`probeTmuxBinaryVersion`), returning `notInstalledLabel` when there is no managed build or the call fails.
    - `gmuxVersion(ctx)` calls `probeVersionByName(ctx, releases.GmuxBinaryName)`, normalizes stdout via `normalizeVersion`, and returns `notInstalledLabel` on any error, timeout, or empty result.
    - `griddVersion(ctx, home)` probes `probeVersionByName(ctx, releases.GriddBinaryName)` and falls back to `probeVersionByName(ctx, filepath.Join(releases.BinDir(home), releases.GriddBinaryName))` **only** on `proc.ErrNotFound` when `releases.GriddLinkPresent(home)` is true (never masking a broken binary on `PATH` or in `bin/gridd`), returning `notInstalledLabel` on any failure or empty output.
    - `gridDesktopVersion(home)` derives version statelessly via `releases.GridDesktopInstalled(home)` (never launching the GUI binary), returning `notInstalledLabel` when absent.
@@ -41,11 +49,11 @@ hop         v0.1.0
 
 `toolVersion(ctx, tool)` (`src/cmd/shll/version.go:208`) is the per-tool resolver:
 
-1. Call `probeToolVersion(ctx, tool)` — the shared probe (see [The shared install probe](#the-shared-install-probe) below). For a brew-managed tool it runs `<tool.Name> --version` under a `versionTimeout` deadline (via `probeVersionByName`), retrying each `tool.LegacyNames` entry in order while the previous probe was `proc.ErrNotFound` (the legacy-name fallback); for a delegated (non-brew) tool carrying a `Probe` spec (rk-desktop) it runs the spec's argv (`rk desktop status`) and parses the `Installed:` line.
+1. Call `probeToolVersion(ctx, tool)` — the shared probe (see [The shared install probe](#the-shared-install-probe) below). For a brew-managed tool it runs `<tool.Name> --version` under a `versionTimeout` deadline (via `probeVersionByName`), retrying each `tool.LegacyNames` entry in order while the previous probe was `proc.ErrNotFound` (the legacy-name fallback); for a delegated (non-brew) tool carrying a `Probe` spec (hexokit-desktop) it runs the spec's argv (`hexokit desktop status`) and parses the `Installed:` line.
 2. On any error (`proc.ErrNotFound` for missing binary, exit non-zero, deadline exceeded, an absent/refused probe status, etc.) → return `notInstalledLabel = "not installed"`.
 3. On success → return `normalizeVersion(string(out))`.
 
-For brew-managed tools, "installed" is detected via `proc.ErrNotFound` (binary not on PATH) rather than a brew probe; for the delegated rk-desktop entry it is the Probe spec's classification of the `Installed:` line. Either way the probe is brew-free — install-mechanism agnostic, and saves ~400ms per tool (no Homebrew/Ruby startup tax).
+For brew-managed tools, "installed" is detected via `proc.ErrNotFound` (binary not on PATH) rather than a brew probe; for the delegated hexokit-desktop entry it is the Probe spec's classification of the `Installed:` line. Either way the probe is brew-free — install-mechanism agnostic, and saves ~400ms per tool (no Homebrew/Ruby startup tax).
 
 `shll doctor` (d0ct) reuses the version probe through its own `probeVersion` helper — which **calls `probeToolVersion` directly** (9bak) (not just the same primitives), so the bounded invocation AND the legacy-name fallback chain live in exactly one place (`version.go`) and cannot drift. `doctor` does NOT call `toolVersion` because `toolVersion` collapses the missing case and the unreportable (stale-brew-link) case into the single `notInstalledLabel`, whereas `doctor` needs them apart (install vs. reinstall suggestion); `probeVersion` adds only the three-way classification on top of `probeToolVersion`, leaving `toolVersion` untouched. See [cli/doctor](/cli/doctor.md#the-version-probe--probeversion-why-a-local-helper).
 
@@ -69,7 +77,7 @@ The two regexes are compiled once via `regexp.MustCompile` at package scope; the
 The install probe is a **shared helper** (lst7), so `version` is not the sole definition of "installed = runnable":
 
 - `probeToolVersionWithName(ctx, tool) ([]byte, string, error)` returns the probe output, executable name, and error. `probeToolVersion` wraps it and returns the output and error. [Telemetry status](/cli/telemetry.md#status-text-and-version-probes) passes the returned name to `proc.Path` to identify the install channel, including for a legacy alias. The probe branches on the tool's install seam.
-  - **Delegated (non-brew) tool — `tool.Probe != nil` (rk-desktop).** There is no `--version` surface; `probeDelegatedVersion` (`src/cmd/shll/version.go:110`) runs the spec's argv (`rk desktop status`) via `proc.RunCaptured` — both streams captured, so a platform-refusal message on either stream is visible — under the same `versionTimeout` bound, then `parseProbeStatusLine` (`src/cmd/shll/version.go:157`) scans stdout for the first line whose first whitespace field is the trimmed `LinePrefix` (`Installed:`): value == `AbsentValue` (`not installed`) → not installed; any other value → installed, and the value IS the version, returned as a synthetic `<Name> version <value>` line that flows through the existing `normalizeVersion` pipeline (`rk desktop status`'s `v<X>` passes through verbatim; a prefix line with no value reports not-installed). No matching line, a transport error, or a non-zero exit (including `rk desktop`'s unsupported-platform refusal) → an error, which every caller maps to its not-installed representation.
+  - **Delegated (non-brew) tool — `tool.Probe != nil` (hexokit-desktop).** There is no `--version` surface; `probeDelegatedVersion` (`src/cmd/shll/version.go:110`) runs the spec's argv (`hexokit desktop status`) via `proc.RunCaptured` — both streams captured, so a platform-refusal message on either stream is visible — under the same `versionTimeout` bound, then `parseProbeStatusLine` (`src/cmd/shll/version.go:157`) scans stdout for the first line whose first whitespace field is the trimmed `LinePrefix` (`Installed:`): value == `AbsentValue` (`not installed`) → not installed; any other value → installed, and the value IS the version, returned as a synthetic `<Name> version <value>` line that flows through the existing `normalizeVersion` pipeline (`hexokit desktop status`'s `v<X>` passes through verbatim; a prefix line with no value reports not-installed). No matching line, a transport error, or a non-zero exit (including `hexokit desktop`'s unsupported-platform refusal) → an error, which every caller maps to its not-installed representation.
   - **Brew-managed tool.** The bounded `<tool.Name> --version` PATH invocation (`subCtx, cancel := context.WithTimeout(ctx, versionTimeout)`, `proc.Run(subCtx, name, "--version")`, capture transport, Constitution I), carrying the **legacy-name fallback** (below, 9bak).
 
   ANY error (`proc.ErrNotFound`, non-zero exit, timeout, an absent/refused probe status) means "not installed" — callers map that to their own representation.
@@ -82,7 +90,7 @@ So there is **exactly one place** that defines "installed = runnable", shared by
 
 ### The legacy-name PATH-probe fallback
 
-When the primary `<tool.Name> --version` fails with `proc.ErrNotFound` AND the tool declares `LegacyNames`, `probeToolVersion` retries each legacy binary name in order (`probeVersionByName(ctx, legacy)`), moving to the next name only while the previous probe returned `proc.ErrNotFound`. The first probe that is not `ErrNotFound` ends the chain and its output/error is returned; if every name is `ErrNotFound`, the result is `ErrNotFound`. For `hexokit` the chain is `hexokit` → `rk` → `run-kit`, so an install whose binary is on PATH only as `rk` or `run-kit` is reported **installed** by `list`/`version`/`doctor` rather than "not installed". The fallback lives in the brew-managed `--version` branch only — a delegated tool (rk-desktop) declares no `LegacyNames` and is probed exclusively through its `Probe` spec.
+When the primary `<tool.Name> --version` fails with `proc.ErrNotFound` AND the tool declares `LegacyNames`, `probeToolVersion` retries each legacy binary name in order (`probeVersionByName(ctx, legacy)`), moving to the next name only while the previous probe returned `proc.ErrNotFound`. The first probe that is not `ErrNotFound` ends the chain and its output/error is returned; if every name is `ErrNotFound`, the result is `ErrNotFound`. For `hexokit` the chain is `hexokit` → `rk` → `run-kit`, so an install whose binary is on PATH only as `rk` or `run-kit` is reported **installed** by `list`/`version`/`doctor` rather than "not installed". The fallback lives in the brew-managed `--version` branch only — a delegated tool (hexokit-desktop) declares no `LegacyNames` and is probed exclusively through its `Probe` spec.
 
 - **`ErrNotFound` only — never a non-zero exit or timeout.** A present-but-broken `hexokit` (e.g. exits non-zero, or hangs to the deadline) must NOT silently defer to `rk`; its own error is returned, so the surface still reports it via the primary probe. The same holds mid-chain: a broken `rk` stops the chain before `run-kit`. Missing-binary is the only state the fallback is for.
 - **Display name is untouched.** The row/label stays `tool.Name` (`hexokit`) regardless of which probe name succeeded — the fallback affects *detection*, not display.
@@ -111,7 +119,7 @@ Properties (Design Decision #5):
 - 2s is generous (typical `--version` runs in well under 100ms).
 - Bounds worst-case `shll version` runtime to `len(Roster) * versionTimeout` ≈ 14 seconds even if every tool hangs.
 - A timeout is treated as "not installed" — we don't differentiate hung-but-installed from missing in the output. The user gets a usable table either way.
-- The deadline applies only to the per-tool probe invocation — the `--version` call for brew-managed tools, the Probe argv for the delegated rk-desktop entry. There is no separate install probe — installation is inferred from the same call's outcome.
+- The deadline applies only to the per-tool probe invocation — the `--version` call for brew-managed tools, the Probe argv for the delegated hexokit-desktop entry. There is no separate install probe — installation is inferred from the same call's outcome.
 
 `TestVersion_TimeoutHandling` simulates the timeout path by having the fake runner return `context.DeadlineExceeded` immediately for the targeted tool (no real wall-clock wait), then asserts the row reads `not installed` and that the test's elapsed time stays under `versionTimeout`.
 
@@ -129,11 +137,11 @@ Properties (Design Decision #5):
 
 ## Test seam
 
-`version_test.go` installs a fake via `installFakeRunner(t, f)` and uses helper builders like `versionFake(installed map, versions map)` to canned-respond per-tool. `installKey(t)` keys the installed map on a tool's `Formula` (brew-managed) or `Name` (delegated); `versionFake` answers rk-desktop's delegated probe (`rk desktop status`) with an `Installed:` line driven by the same map — a version when installed, the spec's absent value otherwise.
+`version_test.go` installs a fake via `installFakeRunner(t, f)` and uses helper builders like `versionFake(installed map, versions map)` to canned-respond per-tool. `installKey(t)` keys the installed map on a tool's `Formula` (brew-managed) or `Name` (delegated); `versionFake` answers hexokit-desktop's delegated probe (`hexokit desktop status`) with an `Installed:` line driven by the same map — a version when installed, the spec's absent value otherwise.
 
 Integration scenarios:
 
-- `TestVersion_AllInstalled` — `4 + len(Roster)` rows (`shll`, roster in order including `grid`, `gmux`, `gridd`, `grid-desktop`), column-aligned, normalized values.
+- `TestVersion_AllInstalled` — `4 + len(Roster)` rows (`shll`, then `toolkitOrder()` including `hexokit-tmux`), column-aligned, normalized values.
 - `TestVersion_GriddBrokenVsFallback` — `griddVersion` returns `not installed` on broken `PATH`/`bin/gridd` binaries and only falls back to `<home>/bin/gridd --version` on `proc.ErrNotFound`.
 - `TestVersion_GmuxAndGridRowCases` — `gmux` and `grid` row normalization (`gmux version v0.1.4` → `v0.1.4`, `grid version v0.1.0` → `v0.1.0`), missing binary → `not installed`, timeout → `not installed`, empty output → `not installed`, and no legacy `hexomux`/`hexokit-grid` rows.
 - `TestVersion_SomeMissing` — `idea` not installed → row reads `idea  not installed`.
@@ -149,12 +157,12 @@ Legacy-name fallback (9bak):
 - `TestProbeToolVersion_LegacyChainReachesRunKit` — `hexokit` and `rk` both `ErrNotFound`, `run-kit --version` returns a version → reported installed.
 - `TestProbeToolVersion_LegacyChainStopsAtBrokenIntermediate` — `hexokit` `ErrNotFound`, `rk` present-but-broken → `rk`'s error is returned and `run-kit` is never probed.
 
-Delegated Probe-spec seam (t26g) — local fakes `rkDesktopTool` (the live rk-desktop roster entry) and `rkDesktopFake` (canned `rk desktop status` stdout + exit code); the same package also carries the shared `isRkDesktopProbe`/`rkDesktopStatusResult` helpers (`update_test.go`) that the update/doctor rk-desktop fakes build on:
+Delegated Probe-spec seam (t26g) — local fakes `rkDesktopTool` (the live hexokit-desktop roster entry) and `rkDesktopFake` (canned `hexokit desktop status` stdout + exit code); the same package also carries the shared `isRkDesktopProbe`/`rkDesktopStatusResult` helpers (`update_test.go`) that the update/doctor hexokit-desktop fakes build on:
 
 - `TestProbeToolVersion_DelegatedInstalled` — `Installed: v1.2.3` → `toolInstalled` true, `toolVersion` `v1.2.3` (parsed from the `Installed:` line through `normalizeVersion`).
 - `TestProbeToolVersion_DelegatedAbsent` — `Installed: not installed` → `toolInstalled` false, `toolVersion` `not installed`.
-- `TestProbeToolVersion_DelegatedRefusalIsNotInstalled` — non-zero exit carrying `rk desktop`'s macOS-only refusal → not installed on the display surfaces, never a crash.
-- `TestVersion_RkDesktopRow` — end-to-end through `runVersion`: the rk-desktop row reads the probe's version (`Installed: v3.1.4` → `v3.1.4`) in roster position.
+- `TestProbeToolVersion_DelegatedRefusalIsNotInstalled` — non-zero exit carrying `hexokit desktop`'s macOS-only refusal → not installed on the display surfaces, never a crash.
+- `TestVersion_RkDesktopRow` — end-to-end through `runVersion`: the hexokit-desktop row reads the probe's version (`Installed: v3.1.4` → `v3.1.4`) in roster position.
 
 Unit scenarios pinning the normalization contract (12 cases, all named `TestNormalizeVersion_*`):
 

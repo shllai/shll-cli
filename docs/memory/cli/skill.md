@@ -45,7 +45,7 @@ The default is derivable from `Name` + `skillSubcommand`, so only the exception 
 `writeSkillGlossary(ctx, stdout)` prints one line per **installed** tool, column-aligned via the same `tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)` config `shll version` / `shll list` use:
 
 - **shll first, always.** `shllSelf.Name` + `shllSelf.Description` lead the table — shll is the running binary, so it is unconditionally present (no probe). This is the [unified shll-first ordering](/cli/commands.md#unified-shll-first-ordering--the-principle) instance for `skill`.
-- **Then the `Roster` in roster order** (`hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`), each filtered by the shared `toolInstalled(ctx, tool)` probe (`version.go`). A tool not installed is skipped silently (Constitution V). No brew calls — the glossary stays cheap (`toolInstalled` is the `<tool> --version` PATH probe for brew-managed tools and the delegated `Probe` spec for a non-brew tool like rk-desktop, never `brew list`; see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe)).
+- **Then the `Roster` in roster order** (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`), each filtered by the shared `toolInstalled(ctx, tool)` probe (`version.go`). A tool not installed is skipped silently (Constitution V). No brew calls — the glossary stays cheap (`toolInstalled` is the `<tool> --version` PATH probe for brew-managed tools and the delegated `Probe` spec for a non-brew tool like hexokit-desktop, never `brew list`; see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe)).
 - **A trailing hint** after a blank line: `skillHintLine` = `Run 'shll skill <tool>' for that tool's full agent skill bundle ('shll skill <tool> topics' lists its topic pages; 'shll skill <tool> <topic>' prints one).` — a single line teaching the second step (per-tool bundle) and the third (the reserved `topics` enumeration, then a topic page).
 
 It never prints a bundle H1 (`# … skill`) — the glossary and the bundles are disjoint outputs. Descriptions come from each tool's hardcoded `Description` field / `shllSelfDescription`, single-sourced on the roster (Constitution III — cannot drift from the managed set). Shape:
@@ -58,13 +58,13 @@ hop      Fast directory/project jumping across worktrees
 Run 'shll skill <tool>' for that tool's full agent skill bundle ('shll skill <tool> topics' lists its topic pages; 'shll skill <tool> <topic>' prints one).
 ```
 
-(With only `wt` + `hop` on PATH besides shll — the other four roster tools are absent and omitted.)
+(With only `wt` + `hop` on PATH besides shll — the other roster tools are absent and omitted.)
 
 ## `shll skill <tool>` — one tool's bundle
 
 `writeSkillBundle(ctx, stdout, stderr, name)` resolves `name` and serves the bundle:
 
-1. **Alias resolution** — before roster resolution, `if canonical, _, ok := resolveToolAlias(name); ok` rewrites current (`xk`) and legacy (`rk`, `run-kit`) aliases to `hexokit` (so `shll skill xk`, `shll skill rk`, and `shll skill run-kit` → `hexokit skill`). Shared with `resolveTargets` and `parseChangelogSpecs` so `skill` carries no bespoke alias logic (see [cli/commands §Current aliases and legacy target aliases](/cli/commands.md#current-aliases-and-legacy-target-aliases)).
+1. **Alias resolution** — before roster resolution, `if canonical, _, ok := resolveToolAlias(name); ok` rewrites current (`xk`) and legacy (`rk`, `run-kit`) aliases to `hexokit` (so `shll skill xk`, `shll skill rk`, and `shll skill run-kit` → `hexokit skill`), and the retired `rk-desktop` to `hexokit-desktop`. Shared with `resolveTargets` and `parseChangelogSpecs` so `skill` carries no bespoke alias logic (see [cli/commands §Current aliases and legacy target aliases](/cli/commands.md#current-aliases-and-legacy-target-aliases)).
 2. **`shll` self-token** (`name == shllTargetToken`) → `writeShllOwnBundle` (below), served in-process.
 3. **A Roster / ManagedEngines / GridProfiles tool** (`lookupManagedTool(name)` hit) → `grid-desktop` is rejected immediately before any subprocess call (`skillDesktopUnsupportedFmt` on stderr + `errSilent` exit 1, never launching the GUI AppImage binary); CLI tools invoke the byte-identical `<tool> skill` passthrough (below).
 4. **Unknown name** → `errExitCode{code: usageExitCode, msg: "shll skill: unknown tool %q (valid: %s)"}` (exit 2 — the conformance usage-error convention). The valid list is `validTargets()`, which includes `shll` and the canonical names. No subprocess is spawned for an unknown name.
