@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -538,20 +537,9 @@ func TestGridProfiles_IncrementalUpdatesInterruptedSwapsAndLiveGmuxd(t *testing.
 	// Replace bin/gmuxd temporarily with a sleep script via seeded 0.1.4 so update upgrades gmux -> 0.1.5 live-safely.
 	seedDirectInstall(t, home, releases.GmuxBinaryName, "0.1.4", map[string]string{
 		releases.GmuxBinaryName: "#!/bin/sh\necho gmux version v0.1.4\n",
-		releases.GmuxDaemonName: "#!/bin/sh\nexec sleep 30\n",
+		releases.GmuxDaemonName: fakeGmuxdScript,
 	}, releases.GmuxSpec().Symlinks)
-	daemonCmd := exec.Command(filepath.Join(releases.BinDir(home), releases.GmuxDaemonName))
-	if err := daemonCmd.Start(); err != nil {
-		t.Fatalf("start gmuxd: %v", err)
-	}
-	doneCh := make(chan error, 1)
-	go func() { doneCh <- daemonCmd.Wait() }()
-	t.Cleanup(func() {
-		if daemonCmd.Process != nil {
-			_ = daemonCmd.Process.Kill()
-		}
-		<-doneCh
-	})
+	daemonPid, _ := startFakeGmuxd(t, filepath.Join(releases.BinDir(home), releases.GmuxDaemonName))
 
 	// Interrupted download (404) preserves 0.2.0 grid + gridd.
 	mode = "missing"
@@ -593,8 +581,8 @@ func TestGridProfiles_IncrementalUpdatesInterruptedSwapsAndLiveGmuxd(t *testing.
 	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), ".tmp-gridd-99-1")); !os.IsNotExist(err) {
 		t.Errorf("stale .tmp-gridd-* was not cleaned up: %v", err)
 	}
-	if err := syscall.Kill(daemonCmd.Process.Pid, 0); err != nil {
-		t.Fatalf("live gmuxd pid %d died during update: %v", daemonCmd.Process.Pid, err)
+	if err := syscall.Kill(daemonPid, 0); err != nil {
+		t.Fatalf("live gmuxd pid %d died during update: %v", daemonPid, err)
 	}
 
 	// Verify shll version reports gridd v0.3.0.
@@ -626,8 +614,8 @@ func TestGridProfiles_IncrementalUpdatesInterruptedSwapsAndLiveGmuxd(t *testing.
 			t.Fatalf("config/state file %s corrupted: (%q, %v)", f, string(b), rerr)
 		}
 	}
-	if err := syscall.Kill(daemonCmd.Process.Pid, 0); err != nil {
-		t.Fatalf("live gmuxd pid %d died during uninstall: %v", daemonCmd.Process.Pid, err)
+	if err := syscall.Kill(daemonPid, 0); err != nil {
+		t.Fatalf("live gmuxd pid %d died during uninstall: %v", daemonPid, err)
 	}
 }
 
