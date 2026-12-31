@@ -150,43 +150,45 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// One row per tool: shll first, then the roster (including grid), then managed tmux, then managed gmux.
-	if len(lines) != len(Roster)+3 {
-		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(Roster)+3, out)
+	// One row per tool: shll first, then the suite in toolkit order.
+	wantNames := []string{"shll", "fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "hexokit", "hexokit-desktop"}
+	if len(lines) != len(wantNames) {
+		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(wantNames), out)
+	}
+	rows := map[string]string{}
+	for i, name := range wantNames {
+		if got := strings.Fields(lines[i])[0]; got != name {
+			t.Errorf("row %d = %q, want %q", i, got, name)
+		}
+		rows[name] = lines[i]
 	}
 	// shll first: notable patch bump under notify:patch. Non-TTY buffer → the
 	// arrow ASCII-degrades to `->` and no ANSI is emitted.
-	if !strings.HasPrefix(lines[0], "shll") || !strings.Contains(lines[0], "0.1.5 -> 0.1.6") || !strings.Contains(lines[0], checkStatusUpdate+checkStatusNotableSuffix) {
-		t.Errorf("shll row = %q, want installed -> latest + %q", lines[0], checkStatusUpdate+checkStatusNotableSuffix)
+	if !strings.Contains(rows["shll"], "0.1.5 -> 0.1.6") || !strings.Contains(rows["shll"], checkStatusUpdate+checkStatusNotableSuffix) {
+		t.Errorf("shll row = %q, want installed -> latest + %q", rows["shll"], checkStatusUpdate+checkStatusNotableSuffix)
 	}
-	// run-kit (roster position 1): patch bump under notify:minor → update
-	// available but NOT notable (the intake's worked example).
-	if !strings.HasPrefix(lines[1], "hexokit") || !strings.Contains(lines[1], "3.8.1 -> 3.8.2") || !strings.Contains(lines[1], checkStatusUpdate) {
-		t.Errorf("hexokit row = %q, want 3.8.1 -> 3.8.2 update available", lines[1])
+	// hexokit: patch bump under notify:minor → update available but NOT notable
+	// (the intake's worked example).
+	if !strings.Contains(rows["hexokit"], "3.8.1 -> 3.8.2") || !strings.Contains(rows["hexokit"], checkStatusUpdate) {
+		t.Errorf("hexokit row = %q, want 3.8.1 -> 3.8.2 update available", rows["hexokit"])
 	}
-	if strings.Contains(lines[1], checkStatusNotableSuffix) {
-		t.Errorf("hexokit row = %q — a patch-only bump under notify:minor must NOT be notable", lines[1])
+	if strings.Contains(rows["hexokit"], checkStatusNotableSuffix) {
+		t.Errorf("hexokit row = %q — a patch-only bump under notify:minor must NOT be notable", rows["hexokit"])
 	}
-	// rk-desktop (roster position 2): the delegated probe can't reach `rk` in
-	// this fake → not installed, version column carries the label.
-	if !strings.HasPrefix(lines[2], "rk-desktop") || !strings.Contains(lines[2], notInstalledLabel) {
-		t.Errorf("rk-desktop row = %q, want %q", lines[2], notInstalledLabel)
+	// wt: up to date, single version shown.
+	if !strings.Contains(rows["wt"], "0.1.3") || !strings.Contains(rows["wt"], checkStatusUpToDate) {
+		t.Errorf("wt row = %q, want up to date at 0.1.3", rows["wt"])
 	}
-	// grid (roster position 3): absent from manifest & redirect 404 → degrades cleanly.
-	if !strings.HasPrefix(lines[3], "grid") || !strings.Contains(lines[3], checkStatusUnavailable) {
-		t.Errorf("grid row = %q, want %q", lines[3], checkStatusUnavailable)
+	// grid: absent from manifest & redirect 404 → degrades cleanly.
+	if !strings.Contains(rows["grid"], checkStatusUnavailable) {
+		t.Errorf("grid row = %q, want %q", rows["grid"], checkStatusUnavailable)
 	}
-	// gig (roster position 5, right after fab-kit): not installed in this fake.
-	if !strings.HasPrefix(lines[5], "gig") || !strings.Contains(lines[5], notInstalledLabel) {
-		t.Errorf("gig row = %q, want %q", lines[5], notInstalledLabel)
-	}
-	// wt (roster position 6): up to date, single version shown.
-	if !strings.HasPrefix(lines[6], "wt") || !strings.Contains(lines[6], "0.1.3") || !strings.Contains(lines[6], checkStatusUpToDate) {
-		t.Errorf("wt row = %q, want up to date at 0.1.3", lines[6])
-	}
-	// idea (roster position 7): not installed, version column carries the label.
-	if !strings.HasPrefix(lines[7], "idea") || !strings.Contains(lines[7], notInstalledLabel) {
-		t.Errorf("idea row = %q, want %q", lines[7], notInstalledLabel)
+	// Not installed in this fake (hexokit-desktop: the delegated probe can't reach
+	// it), so the version column carries the label.
+	for _, name := range []string{"hexokit-desktop", "gig", "idea"} {
+		if !strings.Contains(rows[name], notInstalledLabel) {
+			t.Errorf("%s row = %q, want %q", name, rows[name], notInstalledLabel)
+		}
 	}
 	// A self-labeling aggregation: no per-tool headers, no ANSI.
 	if strings.Contains(out, "==>") || strings.Contains(out, "▸") || strings.Contains(out, "\033[") {
@@ -225,14 +227,14 @@ func TestCheckUpdates_JSONContractReleased(t *testing.T) {
 		t.Errorf("envelope = schema %d source %q, want %d %q", report.Schema, report.Source, checkUpdatesSchema, sourceReleased)
 	}
 	// Unresolvable-row rule: only shll, wt, run-kit resolve (both sides known);
-	// the other tools (incl. the delegated rk-desktop) are omitted. Order: shll
-	// first, then roster order.
+	// the other tools (incl. the delegated hexokit-desktop) are omitted. Order: shll
+	// first, then toolkit order.
 	if len(report.Tools) != 3 {
 		t.Fatalf("tools len = %d, want 3 (unresolved rows omitted):\n%s", len(report.Tools), raw)
 	}
-	shll, rk, wt := report.Tools[0], report.Tools[1], report.Tools[2]
-	if shll.Name != "shll" || rk.Name != "hexokit" || wt.Name != "wt" {
-		t.Fatalf("row order = %s, %s, %s — want shll, hexokit, wt", shll.Name, rk.Name, wt.Name)
+	shll, wt, rk := report.Tools[0], report.Tools[1], report.Tools[2]
+	if shll.Name != "shll" || wt.Name != "wt" || rk.Name != "hexokit" {
+		t.Fatalf("row order = %s, %s, %s — want shll, wt, hexokit", shll.Name, wt.Name, rk.Name)
 	}
 	// The intake's worked example row, field by field.
 	if rk.Formula != "hexokit" || rk.Installed != "3.8.1" || rk.Latest != "3.8.2" || rk.Notify != "minor" {
@@ -316,12 +318,12 @@ func TestCheckUpdates_GithubPerToolFailureDegrades(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	// Roster order: shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop.
-	if !strings.HasPrefix(lines[6], "wt") || !strings.Contains(lines[6], "0.1.3") || !strings.Contains(lines[6], checkStatusUnavailable) {
-		t.Errorf("wt row = %q, want installed version + %q", lines[6], checkStatusUnavailable)
+	// Toolkit order: shll, fab-kit, gig, wt, idea, tu, …
+	if !strings.HasPrefix(lines[3], "wt") || !strings.Contains(lines[3], "0.1.3") || !strings.Contains(lines[3], checkStatusUnavailable) {
+		t.Errorf("wt row = %q, want installed version + %q", lines[3], checkStatusUnavailable)
 	}
-	if !strings.HasPrefix(lines[8], "tu") || !strings.Contains(lines[8], "0.6.2 -> 0.6.4") {
-		t.Errorf("tu row = %q, want a resolved transition", lines[8])
+	if !strings.HasPrefix(lines[5], "tu") || !strings.Contains(lines[5], "0.6.2 -> 0.6.4") {
+		t.Errorf("tu row = %q, want a resolved transition", lines[5])
 	}
 
 	// And the JSON run omits the failed row.
@@ -431,9 +433,9 @@ func TestCheckUpdates_NotInManifestRow(t *testing.T) {
 		t.Fatalf("runCheckUpdates err = %v", err)
 	}
 	lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
-	// Roster order: shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop.
-	if !strings.HasPrefix(lines[6], "wt") || !strings.Contains(lines[6], "0.1.3") || !strings.Contains(lines[6], checkStatusNotInManifest) {
-		t.Errorf("wt row = %q, want installed version + %q", lines[6], checkStatusNotInManifest)
+	// Toolkit order: shll, fab-kit, gig, wt, …
+	if !strings.HasPrefix(lines[3], "wt") || !strings.Contains(lines[3], "0.1.3") || !strings.Contains(lines[3], checkStatusNotInManifest) {
+		t.Errorf("wt row = %q, want installed version + %q", lines[3], checkStatusNotInManifest)
 	}
 
 	stdout.Reset()
@@ -608,7 +610,7 @@ func TestCheckUpdates_ManagedTmux_ReleasedAndGithub(t *testing.T) {
 			t.Fatalf("invalid JSON: %v\n%s", err, string(raw))
 		}
 		for _, item := range report.Tools {
-			if item.Name == releases.TmuxBinaryName {
+			if item.Name == tmuxDisplayName {
 				return item
 			}
 		}
@@ -643,7 +645,7 @@ func TestCheckUpdates_ManagedTmux_ReleasedAndGithub(t *testing.T) {
 		if err := runCheckUpdates(context.Background(), &stdout, &stderr, sourceReleased, false); err != nil {
 			t.Fatalf("runCheckUpdates table err = %v", err)
 		}
-		if !strings.Contains(stdout.String(), "tmux") || !strings.Contains(stdout.String(), "3.8a -> 3.8a-hk3") || !strings.Contains(stdout.String(), checkStatusUpdate+checkStatusNotableSuffix) {
+		if !strings.Contains(stdout.String(), tmuxDisplayName) || !strings.Contains(stdout.String(), "3.8a -> 3.8a-hk3") || !strings.Contains(stdout.String(), checkStatusUpdate+checkStatusNotableSuffix) {
 			t.Fatalf("expected tmux transition in table:\n%s", stdout.String())
 		}
 	})
@@ -981,4 +983,16 @@ func TestCheckUpdates_ManagedGmuxAndGrid_ReleasedAndGithub(t *testing.T) {
 			t.Fatalf("probeGridCheckInstalled = (%q, %v), want (0.2.0, false) when gridd misaligned", installed, managed)
 		}
 	})
+}
+
+// The row is DISPLAYED as hexokit-tmux, but the manifest keys it `tmux`.
+func TestManifestEntry_TmuxKeyedByIdentity(t *testing.T) {
+	m := versions.Manifest{Tools: map[string]versions.ManifestTool{"tmux": {Latest: "3.8a-hk3"}}}
+	tgt := checkTargetFor(tmuxTool)
+	if tgt.name != tmuxDisplayName || tgt.formulaLeaf != releases.TmuxBinaryName {
+		t.Fatalf("tmux target name/formula = %q/%q", tgt.name, tgt.formulaLeaf)
+	}
+	if mt, ok := manifestEntry(m, tgt); !ok || mt.Latest != "3.8a-hk3" {
+		t.Errorf("manifestEntry(tmux) = %+v, %v", mt, ok)
+	}
 }

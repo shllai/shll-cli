@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,8 +26,8 @@ func installKey(t Tool) string {
 // version output. For a tool whose installKey is absent from installedFormulas,
 // the fake returns proc.ErrNotFound from `<tool> --version`, mirroring real
 // exec.LookPath behavior when the binary is missing from PATH. The delegated
-// (non-brew) rk-desktop entry has no formula: its simulated install state keys
-// on its Name, and its probe (`rk desktop status`) answers with an `Installed:`
+// (non-brew) hexokit-desktop entry has no formula: its simulated install state keys
+// on its Name, and its probe (`hexokit desktop status`) answers with an `Installed:`
 // line or the absent value.
 func versionFake(installedFormulas map[string]bool, versions map[string]string) *fakeRunner {
 	formulaByName := map[string]string{}
@@ -50,8 +51,8 @@ func versionFake(installedFormulas map[string]bool, versions map[string]string) 
 		if req.Name == releases.GriddBinaryName && !installedFormulas[releases.GriddBinaryName] {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
-		// Delegated probe: `rk desktop status`. rk itself stays on the simulated
-		// PATH; the rk-desktop install state drives the `Installed:` line.
+		// Delegated probe: `hexokit desktop status`. rk itself stays on the simulated
+		// PATH; the hexokit-desktop install state drives the `Installed:` line.
 		if delegated != nil && req.Name == delegated.Probe.Argv[0] && strings.Join(req.Args, " ") == strings.Join(delegated.Probe.Argv[1:], " ") {
 			if installedFormulas[delegated.Name] {
 				return proc.Result{Stdout: []byte(delegated.Probe.LinePrefix + " v0.1.0\n")}
@@ -99,37 +100,30 @@ func TestVersion_AllInstalled(t *testing.T) {
 	}
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
-	want := 4 + len(Roster)
-	if len(lines) != want {
-		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), want, out)
+	want := [][2]string{
+		{"shll", "v9.9.9"},
+		{"fab-kit", "v0.1.0"},
+		{"gig", "v0.1.0"},
+		{"wt", "v0.1.0"},
+		{"idea", "v0.1.0"},
+		{"tu", "v0.1.0"},
+		{"hop", "v0.1.0"},
+		{"hexokit-tmux", notInstalledLabel},
+		{"gmux", "v0.1.4"},
+		{"grid", "v0.1.0"},
+		{"gridd", "v0.2.0"},
+		{"grid-desktop", "v0.2.0"},
+		{"hexokit", "v0.1.0"},
+		{"hexokit-desktop", "v0.1.0"},
 	}
-	if !strings.HasPrefix(lines[0], "shll") || !strings.Contains(lines[0], "v9.9.9") {
-		t.Fatalf("first line = %q, want shll v9.9.9", lines[0])
+	if len(lines) != len(want) {
+		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(want), out)
 	}
-	for i, tool := range Roster {
-		if !strings.HasPrefix(lines[i+1], tool.Name) {
-			t.Errorf("line %d = %q, want to start with %q", i+1, lines[i+1], tool.Name)
+	for i, row := range want {
+		// Exactly name + normalized version: no redundant `<tool> ` prefix.
+		if got := strings.Join(strings.Fields(lines[i]), " "); got != row[0]+" "+row[1] {
+			t.Errorf("line %d = %q, want %q %q", i, lines[i], row[0], row[1])
 		}
-		if !strings.Contains(lines[i+1], "v0.1.0") {
-			t.Errorf("line %d = %q, want to contain v0.1.0", i+1, lines[i+1])
-		}
-		// After normalization, the row MUST NOT contain the redundant
-		// `<tool.Name> v0.1.0` substring — only the normalized token.
-		if strings.Contains(lines[i+1], tool.Name+" v0.1.0") {
-			t.Errorf("line %d = %q, must not contain raw %q after normalization", i+1, lines[i+1], tool.Name+" v0.1.0")
-		}
-	}
-	gmuxLine := lines[len(lines)-3]
-	if !strings.HasPrefix(gmuxLine, "gmux") || !strings.Contains(gmuxLine, "v0.1.4") || strings.Contains(gmuxLine, "gmux version") {
-		t.Errorf("gmux line = %q, want normalized v0.1.4", gmuxLine)
-	}
-	griddLine := lines[len(lines)-2]
-	if !strings.HasPrefix(griddLine, "gridd") || !strings.Contains(griddLine, "v0.2.0") {
-		t.Errorf("gridd line = %q, want normalized v0.2.0", griddLine)
-	}
-	desktopLine := lines[len(lines)-1]
-	if !strings.HasPrefix(desktopLine, "grid-desktop") || !strings.Contains(desktopLine, "v0.2.0") {
-		t.Errorf("grid-desktop line = %q, want normalized v0.2.0", desktopLine)
 	}
 }
 
@@ -398,20 +392,20 @@ func TestProbeToolVersion_NoFallbackOnNonErrNotFound(t *testing.T) {
 	}
 }
 
-// --- delegated (non-brew) probe seam (rk-desktop) ----------------------------
+// --- delegated (non-brew) probe seam (hexokit-desktop) ----------------------------
 
-// rkDesktopTool returns the live rk-desktop roster entry (the delegated,
-// formula-less tool carrying the `rk desktop status` Probe spec).
+// rkDesktopTool returns the live hexokit-desktop roster entry (the delegated,
+// formula-less tool carrying the `hexokit desktop status` Probe spec).
 func rkDesktopTool(t *testing.T) Tool {
 	t.Helper()
-	tool, ok := rosterTool("rk-desktop")
+	tool, ok := rosterTool("hexokit-desktop")
 	if !ok {
-		t.Fatal("rk-desktop not found in Roster")
+		t.Fatal("hexokit-desktop not found in Roster")
 	}
 	return tool
 }
 
-// rkDesktopFake builds a fakeRunner whose `rk desktop status` answers with the
+// rkDesktopFake builds a fakeRunner whose `hexokit desktop status` answers with the
 // given stdout and exit code.
 func rkDesktopFake(t *testing.T, tool Tool, statusOut string, statusCode int) *fakeRunner {
 	t.Helper()
@@ -463,8 +457,8 @@ func TestProbeToolVersion_DelegatedRefusalIsNotInstalled(t *testing.T) {
 }
 
 func TestVersion_RkDesktopRow(t *testing.T) {
-	// End-to-end through runVersion: the rk-desktop row reads its installed
-	// version from the `rk desktop status` Installed: line, in roster position.
+	// End-to-end through runVersion: the hexokit-desktop row reads its installed
+	// version from the `hexokit desktop status` Installed: line, in roster position.
 	tool := rkDesktopTool(t)
 	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if req.Name == tool.Probe.Argv[0] && strings.Join(req.Args, " ") == strings.Join(tool.Probe.Argv[1:], " ") {
@@ -478,12 +472,12 @@ func TestVersion_RkDesktopRow(t *testing.T) {
 		t.Fatalf("runVersion err = %v", err)
 	}
 	for _, line := range strings.Split(stdout.String(), "\n") {
-		if strings.HasPrefix(line, "rk-desktop") && !strings.Contains(line, "v3.1.4") {
-			t.Fatalf("rk-desktop row = %q, want to contain v3.1.4", line)
+		if strings.HasPrefix(line, "hexokit-desktop") && !strings.Contains(line, "v3.1.4") {
+			t.Fatalf("hexokit-desktop row = %q, want to contain v3.1.4", line)
 		}
 	}
-	if !strings.Contains(stdout.String(), "rk-desktop") {
-		t.Fatalf("output missing the rk-desktop row, got:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), "hexokit-desktop") {
+		t.Fatalf("output missing the hexokit-desktop row, got:\n%s", stdout.String())
 	}
 }
 
@@ -794,5 +788,59 @@ func TestVersion_GriddBrokenVsFallback(t *testing.T) {
 	}})
 	if got := griddVersion(context.Background(), home); got != notInstalledLabel {
 		t.Errorf("broken managed gridd = %q, want %q", got, notInstalledLabel)
+	}
+}
+
+func TestVersion_HexokitTmuxRow(t *testing.T) {
+	const systemTmux = "/usr/bin/tmux"
+	tmuxRow := func(t *testing.T) string {
+		t.Helper()
+		var stdout bytes.Buffer
+		if err := runVersion(context.Background(), &stdout); err != nil {
+			t.Fatalf("runVersion err = %v", err)
+		}
+		for _, line := range strings.Split(stdout.String(), "\n") {
+			if strings.HasPrefix(line, tmuxDisplayName) {
+				return strings.Join(strings.Fields(line), " ")
+			}
+		}
+		t.Fatalf("no %s row:\n%s", tmuxDisplayName, stdout.String())
+		return ""
+	}
+	// Every tmux call must be a plain `-V`, which starts no server.
+	fake := func(t *testing.T) *fakeRunner {
+		return &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) != releases.TmuxBinaryName {
+				return proc.Result{Err: proc.ErrNotFound}
+			}
+			if len(req.Args) != 1 || req.Args[0] != "-V" {
+				t.Errorf("unexpected tmux call: %+v", req)
+			}
+			if req.Name == systemTmux {
+				return proc.Result{Stdout: []byte("tmux 3.9\n")}
+			}
+			return proc.Result{Stdout: []byte("tmux 3.8a-hk8\n")}
+		}}
+	}
+
+	t.Run("managed", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		seedDirectInstall(t, home, "tmux", "3.8a-hk8", map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		installTmuxPathFake(t, systemTmux)
+		installFakeRunner(t, fake(t))
+		if got, want := tmuxRow(t), tmuxDisplayName+" 3.8a-hk8"; got != want {
+			t.Errorf("row = %q, want %q", got, want)
+		}
+	})
+	for _, tc := range []struct{ name, sysPath string }{{"system only", systemTmux}, {"absent", ""}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(releases.EnvShllHome, t.TempDir())
+			installTmuxPathFake(t, tc.sysPath)
+			installFakeRunner(t, fake(t))
+			if got, want := tmuxRow(t), tmuxDisplayName+" "+notInstalledLabel; got != want {
+				t.Errorf("row = %q, want %q", got, want)
+			}
+		})
 	}
 }

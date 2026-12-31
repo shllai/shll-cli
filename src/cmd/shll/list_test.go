@@ -15,12 +15,12 @@ import (
 // tools, so the fake keys off req.Name and the "--version" arg: a tool present
 // in installed responds with success; an absent tool returns proc.ErrNotFound
 // (mirroring exec.LookPath when the binary is missing from PATH). The delegated
-// rk-desktop probe (`rk desktop status`) answers from the same map, keyed on
+// hexokit-desktop probe (`hexokit desktop status`) answers from the same map, keyed on
 // the tool name.
 func listFake(installed map[string]bool) *fakeRunner {
 	return &fakeRunner{respond: func(req proc.Request) proc.Result {
-		// Delegated (non-brew) probe: rk-desktop's `rk desktop status`.
-		if tool, ok := rosterTool("rk-desktop"); ok && req.Name == tool.Probe.Argv[0] && strings.Join(req.Args, " ") == strings.Join(tool.Probe.Argv[1:], " ") {
+		// Delegated (non-brew) probe: hexokit-desktop's `hexokit desktop status`.
+		if tool, ok := rosterTool("hexokit-desktop"); ok && req.Name == tool.Probe.Argv[0] && strings.Join(req.Args, " ") == strings.Join(tool.Probe.Argv[1:], " ") {
 			if installed[tool.Name] {
 				return proc.Result{Stdout: []byte(tool.Probe.LinePrefix + " v0.1.0\n")}
 			}
@@ -133,8 +133,8 @@ func TestList_RepoLinks(t *testing.T) {
 			t.Errorf("output missing repo URL %q for %s. output:\n%s", want, tool.Name, out)
 		}
 	}
-	// Regression guard for the repo-slug 404 footgun: rk-desktop's Name and Repo
-	// diverge (it ships in the hexokit repo), so hexokit and rk-desktop MUST both
+	// Regression guard for the repo-slug 404 footgun: hexokit-desktop's Name and Repo
+	// diverge (it ships in the hexokit repo), so hexokit and hexokit-desktop MUST both
 	// resolve to .../hexokit — never the pre-rename .../run-kit slug, nor a dead
 	// .../rk* link (the "rk" prefix covers both .../rk and .../rk-desktop).
 	if !strings.Contains(out, githubOrgBase+"hexokit") {

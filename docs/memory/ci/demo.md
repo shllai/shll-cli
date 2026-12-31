@@ -11,6 +11,7 @@ description: "`just demo` produces text PR evidence from committed command lists
 `just demo <name> [--before [<ref>]]` delegates to `scripts/demo.sh`. It requires `just`, Bash, `git`, and `go`. Each `docs/demos/<name>.demo` file supplies one shell command per line. The runner skips blank lines and lines whose first non-whitespace character is `#`.
 
 - `just demo standards` runs the standards list, excerpts the `pr-evidence` document and its Conformance section, and records an unknown-name error.
+- `just demo toolkit-order` shows the toolkit order and names across `version`, `list`, `doctor`, `install`, `update`, and `uninstall` dry runs and errors, with a seeded managed tmux.
 - `just demo telemetry` shows fresh status, disables telemetry and reads the config, enables it, and exercises `DO_NOT_TRACK`, JSON status, help, an unknown verb, and `shll telemetry flush`.
 
 The runner accepts one name matching `^[A-Za-z0-9][A-Za-z0-9._-]*$` and an optional `--before` with at most one ref. A ref starting with `-` is a usage error. Usage errors exit `2` with a diagnostic and `Usage: just demo <name> [--before [<ref>]]` on stderr and empty stdout. An unknown name also prints `Available demos:` with the names of the `.demo` files in `docs/demos/`.
@@ -31,7 +32,7 @@ Each pass runs `go build -ldflags "-X main.version=<version>" -o <rig>/bin/shll 
 
 Each pass has separate `home`, `bin`, and `work` directories. Every command starts in `<rig>/work` under `env -i` with `HOME=<rig>/home`, `PATH=<rig>/bin:/usr/bin:/bin`, `TERM=xterm-256color`, `LANG=C.UTF-8`, `NO_COLOR=1`, and stdin from `/dev/null`. The runner uses `timeout 10s` when available and `gtimeout 10s` as the fallback. If both are absent, the command runs without a time limit.
 
-`<rig>/bin` contains the built `shll` and the `FAKE_TOOLS` executables `brew`, `hexokit`, `rk`, `run-kit`, `rk-desktop`, `fab-kit`, `fab`, `gig`, `wt`, `idea`, `tu`, and `hop`. Each fake is a `#!/bin/sh` script whose only action is printing `fake <name>: <args>` to stdout before exiting `0`.
+`<rig>/bin` contains the built `shll` and the `FAKE_TOOLS` executables `brew`, `hexokit`, `rk`, `run-kit`, `hexokit-desktop`, `grid`, `gridd`, `gmux`, `fab-kit`, `fab`, `gig`, `wt`, `idea`, `tu`, and `hop`. Each fake is a `#!/bin/sh` script whose only action is printing `fake <name>: <args>` to stdout before exiting `0`.
 
 The command shell uses `bash -c` with `pipefail` off by default. A pipeline records its final stage's exit status, so a failed `shll` upstream of a successful `head` can produce `[exit 0]` alongside an error under `[stderr]`.
 
@@ -65,6 +66,6 @@ An After-only run prints `Before was not produced. Use --before to compare with 
 
 ## Cross-references
 
-- The runner and scenarios are in [scripts/demo.sh](../../../scripts/demo.sh), [standards.demo](../../demos/standards.demo), and [telemetry.demo](../../demos/telemetry.demo).
+- The runner and scenarios are in [scripts/demo.sh](../../../scripts/demo.sh), [standards.demo](../../demos/standards.demo), [toolkit-order.demo](../../demos/toolkit-order.demo), and [telemetry.demo](../../demos/telemetry.demo).
 - The repo's evidence requirements and recipe adoption are in [standards conformance](/cli/standards-conformance.md#the-pr-evidence-standard).
 - The per-surface evidence table is in [project context](../../../fab/project/context.md#pr-evidence).

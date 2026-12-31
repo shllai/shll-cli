@@ -6,7 +6,7 @@ import (
 
 const rootLong = `shll — meta-CLI for the HexoKit toolkit.
 
-shll composes operations that span every per-tool CLI (hexokit, grid, fab-kit, gig, wt, idea, tu, hop)
+shll composes operations that span every per-tool CLI (fab-kit, gig, wt, idea, tu, hop, grid, hexokit)
 so you have one entry point for cross-toolkit concerns.
 
 Subcommands:

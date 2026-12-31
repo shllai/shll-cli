@@ -23,16 +23,16 @@ shll changelog tu@0.6.2..0.6.4          # explicit range: releases in (0.6.2, 0.
 shll changelog tu@0.6.2..0.6.4 hop@0.1.16..0.1.18   # multiple (this is what `shll update`'s digest prints)
 ```
 
-- **Valid names** — the nine Roster names (including `grid`), `ManagedEngines` (`gmux`), **plus `shll`** itself. Names are validated via the shared `resolveTargets(names)`, which reports **all** unknowns at once listing valid targets, matching `update`'s diagnostic: `shll changelog: unknown target "foo" (valid targets: ...)` — with **no** network/brew side effect. (`parseChangelogSpecs` ignores the resolver's returned ordering and re-derives `shll` → `Roster` → `ManagedEngines` order + ranges itself.) Retired canary/hexomux tokens (`hexokit-grid`, `xk-grid`, `hexomux`) fail as unknown targets.
+- **Valid names** — the nine Roster names (including `grid`), `ManagedEngines` (`gmux`), **plus `shll`** itself. Names are validated via the shared `resolveTargets(names)`, which reports **all** unknowns at once listing valid targets, matching `update`'s diagnostic: `shll changelog: unknown target "foo" (valid targets: ...)` — with **no** network/brew side effect. (`parseChangelogSpecs` ignores the resolver's returned ordering and re-derives `shll` first, then `targetTools()` in toolkit order, plus ranges.) Retired canary/hexomux tokens (`hexokit-grid`, `xk-grid`, `hexomux`) fail as unknown targets.
 - **The legacy aliases `rk` and `run-kit` → `hexokit` resolve via the shared resolver — no bespoke changelog code.** Because `parseChangelogSpecs` routes names through the same shared `resolveTargets`, `shll changelog rk` / `shll changelog run-kit` (and `rk@old..new`) resolve to the canonical `hexokit` tool — its `Repo` slug is `hexokit`, so the fetch/compare URL is `github.com/shllai/hexokit` either way. (9bak, 6sn4) `shll` itself resolves through `shllSelf.Repo` (`"shll-cli"`), fetching `/repos/shllai/shll-cli/releases` and rendering `github.com/shllai/shll-cli/...` URLs. (6sn4) The aliases are never advertised in the valid-targets diagnostic (canonical names only). Unlike `update`/`install`, `changelog` does NOT print the `note: run-kit is now hexokit` line — it re-derives its own ordering from the resolved specs and drops the resolver's `aliased` return. Pinned by `TestChangelog_LegacyAliasResolvesToHexokit`.
 - **Versions** accepted with or without a `v` prefix; brew `_N` revision suffixes stripped. A `tu@v0.6.2..v0.6.4` spec parses **and displays** identically to the unprefixed form (`NormalizeVer` applied to both bounds — never echoes the user's raw `v`). Pinned by `TestChangelog_VPrefixedSpecNormalizes`.
 - **Dedup** — a repeated tool name keeps the last spec (map-by-name).
 - An `@` with a malformed body (missing `..` or an empty side) is a hard error: `invalid range "tu@0.6.2" (want tool@old..new)` (`TestChangelog_InvalidRangeErrors`).
-- **Output order is roster order regardless of arg order, shll first when named** (`TestChangelog_RosterOrderRegardlessOfArgOrder`).
+- **Output order is [toolkit order](/cli/commands.md#the-toolkit-order) regardless of arg order, shll first when named** (the bare sweep is `shll` plus `targetTools()` without the Grid profiles; `rk-desktop` resolves silently to `hexokit-desktop`) (`TestChangelog_RosterOrderRegardlessOfArgOrder`).
 
 ## Resolution semantics
 
-`resolveChangelog` resolves every spec **concurrently** — one goroutine per spec, results indexed by position to preserve spec/roster order (mirroring `FetchAll`/`probeRoster`). Each spec makes at most one brew read + one GitHub fetch:
+`resolveChangelog` resolves every spec **concurrently** — one goroutine per spec, results indexed by position to preserve spec order (mirroring `FetchAll`/`probeRoster`). Each spec makes at most one brew read + one GitHub fetch:
 
 - **Explicit range** (`tool@old..new`) — never consults brew; normalizes both bounds (`NormalizeVer`) and calls `changelog.FetchRange` with `(old, new]`. Works regardless of install state (`TestChangelog_ExplicitRangeWorksUninstalled`).
 - **No-range** (bare-command sweep or a `tool`-only spec) — the range is `installed-version → latest-release`. `installedVersionForSpec` resolves the installed anchor via `probeInstalledVersionAny(ctx, home, ..., hasLegacyTap)` (direct managed `libexec/<tool>/current`, then `--version` / delegated `Probe`, then optional `brew list` fallback gated on a lazy per-invocation `newLegacyBrewTapChecker(ctx)` checking `sahil87/tap` via quiet `brew tap`); the latest comes from [`versions.LatestGitHub`](/internal/versions.md) and is filtered locally via `changelog.ReleasesInRange` (one GET per repo). (371o)
@@ -47,7 +47,7 @@ A bare `shll changelog` builds `defaultChangelogSpecs()`: **shll itself first** 
 ### Named-but-not-installed
 
 Missing-tool handling depends on the form:
-- **No-range** (bare sweep member OR an explicitly-named `tool`) — a named-but-not-installed tool is an **error** only when explicitly named: `shll changelog: hexokit: not installed` (all missing names collected and reported at once, in spec/roster order, before any rendering). A bare-sweep member instead skips silently.
+- **No-range** (bare sweep member OR an explicitly-named `tool`) — a named-but-not-installed tool is an **error** only when explicitly named: `shll changelog: hexokit: not installed` (all missing names collected and reported at once, in spec order, before any rendering). A bare-sweep member instead skips silently.
 - **Explicit range** — **never** an error; it never consults brew, so it works whether or not the tool is installed.
 
 Pinned by `TestChangelog_NamedNotInstalledErrorsNoRangeOnly`.
@@ -58,7 +58,7 @@ Pinned by `TestChangelog_NamedNotInstalledErrorsNoRangeOnly`.
 
 ## Output shape
 
-For each rendered tool (in roster order, shll first), `runChangelog` prints the shared per-tool header `printToolHeader(stdout, tool, pos, total, color)` (the `▸ [N/M]` / `==> [N/M]` framing from [ui.go](/cli/commands.md#shared-ui-helper-uigo)), then the body:
+For each rendered tool (in toolkit order, shll first), `runChangelog` prints the shared per-tool header `printToolHeader(stdout, tool, pos, total, color)` (the `▸ [N/M]` / `==> [N/M]` framing from [ui.go](/cli/commands.md#shared-ui-helper-uigo)), then the body:
 
 - **A release range** (`renderChangelogResult`) — a header/transition line `{old} → {new} ({N} release[s])`, then each release newest-first as `{tag}  {title}` followed by the **full release body printed as-is** (the auto-generated "What's Changed" markdown, trailing newline trimmed). `old`/`new` are the already-normalized (v-stripped) forms, so both sides read in one form. `TestChangelog_ExplicitRangeHappyPath`.
 - **Shared release rendering — `renderReleases`.** The shared **`renderReleases(w, res, color)`** helper (`src/cmd/shll/changelog.go`) owns the release-block loop + the cap logic and is **also consumed by the `shll update` "What changed:" digest** ([cli/update §digest rendering](/cli/update.md#digest-rendering-printupdatedigest)). `renderChangelogResult` keeps ownership of its unavailable fallback, its transition line, and its "no releases in range" line, then delegates the release blocks to `renderReleases`. The digest prints its own tool-name-bearing transition line and calls the same helper — so both surfaces render releases in **one format** and cannot drift. Each release block is preceded by a leading blank line. (13k3)

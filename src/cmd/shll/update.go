@@ -1,12 +1,14 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 
@@ -87,8 +89,8 @@ checksums.txt (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 
 With no arguments the command processes shll itself, the whole roster, and
-installs or upgrades custom ` + "`shllai/tmux`" + ` and managed ` + "`shllai/gmux`" + `
-(` + "`libexec/gmux/<ver>/`" + `, ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `) alongside the roster. Pass one or more targets
+installs or upgrades ` + "`hexokit-tmux`" + ` (the custom ` + "`shllai/tmux`" + ` build) and managed
+` + "`shllai/gmux`" + ` (` + "`libexec/gmux/<ver>/`" + `, ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `). Pass one or more targets
 to scope the run. Valid targets are ` + validTargets() + `.
 The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
 any work.
@@ -112,7 +114,7 @@ up best-effort with ` + "`brew uninstall --ignore-dependencies`" + `, runs shell
 automatically (unless ` + "`--no-shell-setup`" + ` is passed) so ` + "`shll/bin`" + ` is persisted
 on ` + "`PATH`" + ` ahead of ` + "`eval \"$(shll shell-init ...)\"`" + `, and prints a shell-reload hint.
 
-rk-desktop delegates to ` + "`rk desktop install`" + ` or ` + "`rk desktop update`" + ` and is skipped
+hexokit-desktop delegates to ` + "`hexokit desktop install`" + ` or ` + "`hexokit desktop update`" + ` and is skipped
 cleanly with a note when unsupported or on headless Linux hosts.
 
 When agent skills were previously placed, shll runs ` + "`shll setup agent --yes`" + ` at
@@ -204,7 +206,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 
 	wholeRoster := len(args) == 0
 	if wholeRoster {
-		selected = Roster
+		selected = suiteTools()
 	}
 
 	needsBrewCheck := wholeRoster || selfSelected
@@ -239,18 +241,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	griddSelected := false
 	gridDesktopSelected := false
 	gmuxSelected := false
-	if wholeRoster {
-		tmuxSt := probeTmuxStatus(ctx, home)
-		directCandidates = append(directCandidates, updateDirectTarget{
-			tool:      Tool{Name: releases.TmuxBinaryName, Repo: releases.TmuxRepo},
-			spec:      releases.TmuxSpec(),
-			label:     releases.TmuxBinaryName,
-			beforeVer: tmuxSt.ManagedVersion,
-			hasDirect: tmuxSt.Managed,
-			isTmux:    true,
-		})
-		directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
-	} else {
+	if !wholeRoster {
 		for _, t := range selected {
 			switch t.Name {
 			case gridToolName:
@@ -270,13 +261,15 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		// Only gridd (or grid --all) pulls in managed gmux; client-only
 		// `shll update grid` stays isolated from gmux/tmux/gridd.
 		if griddSelected && !gmuxSelected {
-			directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
+			selected = withTool(selected, gmuxTool)
 		}
 	}
 
 	addedGridCandidate := false
 	for _, t := range selected {
 		switch t.Name {
+		case tmuxTool.Name:
+			directCandidates = append(directCandidates, tmuxUpdateCandidate(probeTmuxStatus(ctx, home)))
 		case gridToolName, griddToolName:
 			if addedGridCandidate {
 				continue
@@ -370,15 +363,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	// Targeted `shll update hexokit` crossing a major boundary also ensures
 	// managed shllai/tmux is installed and up to date.
 	if hexokitMajorCrossing && !hasTmuxCandidate {
-		tmuxSt := probeTmuxStatus(ctx, home)
-		tmuxCand := updateDirectTarget{
-			tool:      Tool{Name: releases.TmuxBinaryName, Repo: releases.TmuxRepo},
-			spec:      releases.TmuxSpec(),
-			label:     releases.TmuxBinaryName,
-			beforeVer: tmuxSt.ManagedVersion,
-			hasDirect: tmuxSt.Managed,
-			isTmux:    true,
-		}
+		tmuxCand := tmuxUpdateCandidate(probeTmuxStatus(ctx, home))
 		rel, relErr := releases.ResolveRelease(ctx, tmuxCand.spec)
 		if relErr != nil {
 			tmuxCand.resolveErr = relErr
@@ -392,6 +377,9 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			}
 			directCandidates = append(directCandidates, tmuxCand)
 		}
+		// Appended late, so put it back in its toolkit place.
+		sortByToolkitOrder(swaps)
+		sortByToolkitOrder(resolveFailures)
 	}
 
 	tmuxInSwaps := false
@@ -670,7 +658,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		if pos > 1 {
 			fmt.Fprintln(stdout)
 		}
-		printToolHeader(stdout, t.Name, pos, total, color)
+		printToolHeader(stdout, t.label(), pos, total, color)
 		progress.set((pos - 1) * 100 / max(total, 1))
 
 		var argv []string
@@ -817,6 +805,33 @@ func gridClientOrAlignedUpdateCandidate(t Tool, st gridStatus, griddActive bool)
 		label:     t.Name,
 		beforeVer: beforeVer,
 		hasDirect: st.Managed,
+	}
+}
+
+// withTool returns selected plus extra, in toolkit order.
+func withTool(selected []Tool, extra Tool) []Tool {
+	wanted := map[string]bool{extra.Name: true}
+	for _, t := range selected {
+		wanted[t.Name] = true
+	}
+	return toolkitTools(func(t Tool) bool { return wanted[t.Name] })
+}
+
+// sortByToolkitOrder orders targets by toolkit position, shll self first.
+func sortByToolkitOrder(targets []updateDirectTarget) {
+	slices.SortStableFunc(targets, func(a, b updateDirectTarget) int {
+		return cmp.Compare(toolkitRank(a.tool.Name), toolkitRank(b.tool.Name))
+	})
+}
+
+func tmuxUpdateCandidate(st tmuxStatus) updateDirectTarget {
+	return updateDirectTarget{
+		tool:      tmuxTool,
+		spec:      releases.TmuxSpec(),
+		label:     tmuxTool.label(),
+		beforeVer: st.ManagedVersion,
+		hasDirect: st.Managed,
+		isTmux:    true,
 	}
 }
 

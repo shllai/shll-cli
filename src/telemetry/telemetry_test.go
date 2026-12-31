@@ -226,7 +226,7 @@ func TestNothingIsSent(t *testing.T) {
 		{name: "git describe build", tool: "wt", version: "v0.1.8-3-g1a2b3c4", want: ReasonDevBuild},
 		{name: "two-part version", tool: "wt", version: "1.2", want: ReasonDevBuild},
 		{name: "empty version", tool: "wt", version: "", want: ReasonDevBuild},
-		{name: "unknown tool", tool: "rk-desktop", version: "1.2.3", want: ReasonUnknownTool},
+		{name: "unknown tool", tool: "hexokit-desktop", version: "1.2.3", want: ReasonUnknownTool},
 		{name: "disabled", tool: "wt", version: "1.2.3", want: ReasonDisabled, setup: func(t *testing.T) {
 			if err := Disable(); err != nil {
 				t.Fatal(err)

@@ -72,8 +72,8 @@ func TestTelemetryStatus_ShowsEachInstalledToolsPayload(t *testing.T) {
 	if strings.Contains(out, `"tool":"gig"`) || !strings.Contains(out, "no — "+notInstalledLabel) {
 		t.Errorf("a tool that is not installed must show no payload:\n%s", out)
 	}
-	if strings.Contains(out, "rk-desktop") {
-		t.Errorf("rk-desktop is not a telemetry tool:\n%s", out)
+	if strings.Contains(out, "hexokit-desktop") {
+		t.Errorf("hexokit-desktop is not a telemetry tool:\n%s", out)
 	}
 
 	// Status is read-only: no ping, no ID, no file.

@@ -257,10 +257,10 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 		if req.Name == brewBinary {
 			return proc.Result{Err: proc.ErrNotFound}
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(false)
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "install" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "install" {
 			return proc.Result{}
 		}
 		if len(req.Args) == 1 && req.Args[0] == "--version" {
@@ -301,10 +301,10 @@ func TestInstall_DirectBrewFreeFreshInstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, "libexec", "tu", "current", "tu.default.conf")); err != nil {
 		t.Errorf("tu.default.conf missing: %v", err)
 	}
-	// Verify delegated rk-desktop install ran using <shll-home>/bin/rk.
-	rkBin := filepath.Join(releases.BinDir(home), "rk")
-	if !invocationsContain(f.recordedCalls(), rkBin, "desktop", "install") {
-		t.Errorf("expected `%s desktop install`, calls: %+v", rkBin, f.recordedCalls())
+	// Verify delegated hexokit-desktop install ran using <shll-home>/bin/hexokit.
+	desktopCLI := filepath.Join(releases.BinDir(home), hexokitToolName)
+	if !invocationsContain(f.recordedCalls(), desktopCLI, "desktop", "install") {
+		t.Errorf("expected `%s desktop install`, calls: %+v", desktopCLI, f.recordedCalls())
 	}
 	// Verify agent-setup ran.
 	if !invocationsContain(f.recordedCalls(), hexokitToolName, "agent", "setup", "--yes") {
@@ -329,7 +329,7 @@ func TestInstall_InstallsManagedTmuxUnconditionallyOverSystem38(t *testing.T) {
 		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
 			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(true)
 		}
 		if len(req.Args) == 1 && req.Args[0] == "--version" {
@@ -361,7 +361,7 @@ func TestInstall_InstallsManagedTmuxUnconditionallyOverSystem38(t *testing.T) {
 		if filepath.Base(req.Name) == releases.GridBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
 			return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(true)
 		}
 		return proc.Result{}
@@ -428,7 +428,7 @@ func TestInstall_OneDownloadFailsContinuesOthers(t *testing.T) {
 		if req.Name == "/usr/bin/tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
 			return proc.Result{Stdout: []byte("tmux 3.8a\n")}
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(false)
 		}
 		if len(req.Args) == 1 && req.Args[0] == "--version" {
@@ -443,7 +443,7 @@ func TestInstall_OneDownloadFailsContinuesOthers(t *testing.T) {
 	if !errors.Is(err, errSilent) {
 		t.Fatalf("runInstall err = %v, want errSilent", err)
 	}
-	// fab-kit failed, the other 6 direct tools + tmux + rk-desktop succeeded.
+	// fab-kit failed, the other 6 direct tools + tmux + hexokit-desktop succeeded.
 	if _, err := os.Lstat(filepath.Join(releases.BinDir(home), "wt")); err != nil {
 		t.Errorf("wt should be installed despite fab-kit failure: %v", err)
 	}
@@ -484,7 +484,7 @@ func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
 		"gmux-<latest>-linux-amd64.tar.gz (shllai/gmux)",
 		"grid-<latest>-linux-amd64.tar.gz (shllai/grid)",
 		"hexokit-linux-amd64.tar.gz",
-		"rk desktop install",
+		"hexokit desktop install",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dry-run preview missing %q:\n%s", want, out)
@@ -497,7 +497,7 @@ func TestInstall_DryRunPreviewAndNoWrites(t *testing.T) {
 }
 
 func TestInstall_RejectsPositionalArgs(t *testing.T) {
-	for _, args := range [][]string{{"hop", "wt"}, {"shll"}, {"rk-desktop"}, {"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"unknown"}} {
+	for _, args := range [][]string{{"hop", "wt"}, {"shll"}, {"hexokit-desktop"}, {"gmux"}, {"hexokit-grid"}, {"xk-grid"}, {"unknown"}} {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			f := &fakeRunner{}
 			installFakeRunner(t, f)
@@ -546,8 +546,8 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 		refusal   string
 		wantToken string
 	}{
-		{"macOS-only", "Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n", rkDesktopRefusalToken},
-		{"headless-linux", "Error: xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)\n", rkDesktopHeadlessLinuxToken},
+		{"macOS-only", "Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n", desktopMacOnlyRefusalToken},
+		{"headless-linux", "Error: xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)\n", desktopHeadlessLinuxRefusalToken},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -578,11 +578,11 @@ func TestInstall_RkDesktopRefusalsSkipWithNote(t *testing.T) {
 			if err := runInstall(context.Background(), env, &stdout, &stderr, false, true /*noTrust*/, false, true, nil); err != nil {
 				t.Fatalf("runInstall err = %v, want nil", err)
 			}
-			if !strings.Contains(stdout.String(), "rk-desktop") || !strings.Contains(stdout.String(), tc.wantToken) {
+			if !strings.Contains(stdout.String(), "hexokit-desktop") || !strings.Contains(stdout.String(), tc.wantToken) {
 				t.Errorf("stdout missing refusal skip note (%s):\n%s", tc.wantToken, stdout.String())
 			}
-			if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") {
-				t.Fatal("`rk desktop install` must not run when refused")
+			if invocationsContain(f.recordedCalls(), hexokitToolName, "desktop", "install") {
+				t.Fatal("`hexokit desktop install` must not run when refused")
 			}
 		})
 	}
@@ -635,7 +635,7 @@ func TestInstall_ProgressEmissionOrder(t *testing.T) {
 
 	env, _ := installWiredEnvDir(t)
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(true)
 		}
 		if len(req.Args) == 1 && req.Args[0] == "--version" {

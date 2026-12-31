@@ -73,7 +73,7 @@ func newShellInitCmd() *cobra.Command {
 		Long: `Emit a single concatenated shell-init blob for every installed shll tool
 that exposes shell integration.
 
-Today, hexokit, wt, tu, and hop are the roster tools with shell integration.
+Today, wt, tu, hop, and hexokit are the roster tools with shell integration.
 The output is eval-safe: missing tools produce no output, errors go to stderr,
 and stdout is shell code only.
 

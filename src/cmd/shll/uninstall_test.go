@@ -99,10 +99,10 @@ func TestUninstall_WholeSuiteOneStreamedCall(t *testing.T) {
 		}
 	}
 	if len(writes) != 1 || writes[0].Transport != proc.TransportStreamTail ||
-		!invocationsContain(writes, brewBinary, "uninstall", hop, gig, hexokit, shllFormula) {
+		!invocationsContain(writes, brewBinary, "uninstall", hexokit, hop, gig, shllFormula) {
 		t.Errorf("writes = %+v, want one streamed uninstall in reverse roster order with shll last", writes)
 	}
-	for _, want := range []string{"rk-desktop: " + delegatedUninstallNote, "curl -fsSL https://shll.ai/install | sh",
+	for _, want := range []string{"hexokit-desktop: " + delegatedUninstallNote, "curl -fsSL https://shll.ai/install | sh",
 		"Done — 4 of 4 tools succeeded in 1m12s.", "hexokit daemon stop", shellUnwireHint} {
 		if !strings.Contains(stdout.String(), want) {
 			t.Errorf("stdout missing %q:\n%s", want, &stdout)
@@ -299,7 +299,7 @@ func TestUninstall_NothingInstalled(t *testing.T) {
 }
 
 func TestUninstall_RejectsPositionalArgsBeforeBrew(t *testing.T) {
-	for _, arg := range []string{"tu", "shll", "rk", "run-kit", "rk-desktop", "unknown"} {
+	for _, arg := range []string{"tu", "shll", "rk", "run-kit", "hexokit-desktop", "unknown"} {
 		t.Run(arg, func(t *testing.T) {
 			f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 				return proc.Result{Err: proc.ErrNotFound}
@@ -414,7 +414,7 @@ func TestUninstall_CleanupHintsBeforeConfirmation(t *testing.T) {
 	if !found {
 		t.Fatalf("missing confirmation prompt:\n%s", &stdout)
 	}
-	for _, cmd := range []string{"hexokit daemon stop", "shll setup shell --uninstall", "rk desktop uninstall", "move HexoKit.app to the Trash"} {
+	for _, cmd := range []string{"hexokit daemon stop", "shll setup shell --uninstall", "hexokit desktop uninstall", "move HexoKit.app to the Trash"} {
 		if !strings.Contains(plan, cmd) || strings.Contains(after, cmd) {
 			t.Errorf("want %q only before confirmation:\n%s", cmd, &stdout)
 		}
@@ -518,7 +518,7 @@ func TestUninstall_BatchFailureExitsOne(t *testing.T) {
 				writes = append(writes, req)
 			}
 		}
-		if len(writes) != 1 || !invocationsContain(writes, brewBinary, "uninstall", hop, hexokit, shllFormula) {
+		if len(writes) != 1 || !invocationsContain(writes, brewBinary, "uninstall", hexokit, hop, shllFormula) {
 			t.Errorf("writes = %+v, want one uninstall attempt", writes)
 		}
 		for _, unexpected := range []string{"shll has been uninstalled", "an older version", "Done"} {

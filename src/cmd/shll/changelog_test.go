@@ -674,8 +674,8 @@ func TestChangelog_SupportsGridAndGmuxAndRejectsLegacyCanary(t *testing.T) {
 	out := stdout.String()
 	gridIdx := strings.Index(out, "grid")
 	gmuxIdx := strings.Index(out, "gmux")
-	if gridIdx < 0 || gmuxIdx < 0 || gridIdx >= gmuxIdx {
-		t.Fatalf("expected grid before gmux in changelog output:\n%s", out)
+	if gridIdx < 0 || gmuxIdx < 0 || gmuxIdx >= gridIdx {
+		t.Fatalf("expected gmux before grid in changelog output:\n%s", out)
 	}
 	if !strings.Contains(out, "initial stable grid") || !strings.Contains(out, "ship gmux and gmuxd identities") {
 		t.Errorf("missing release bodies in output:\n%s", out)

@@ -34,7 +34,7 @@ This section owns the roster for every bulk command — `/bulk-shll-fab-upgrade`
    shll list --json | jq -r '[.[].repo] | unique | .[] | split("/")[-2:] | join("/")'
    ```
 
-   The repo name is the slug's last segment. Dedup is by repo, not tool — `rk-desktop` and `hexokit` share the `hexokit` repo, so it appears once. Example output (illustrative only; the command is the source of truth): `shllai/fab-kit`, `shllai/gig`, `shllai/hexokit`, `shllai/hop`, … Use `shll list --json`, not `shll skill`: it covers the whole roster regardless of install status and carries the `repo` field.
+   The repo name is the slug's last segment. Dedup is by repo, not tool — `hexokit-desktop` and `hexokit` share the `hexokit` repo, so it appears once. Example output (illustrative only; the command is the source of truth): `shllai/fab-kit`, `shllai/gig`, `shllai/hexokit`, `shllai/hop`, … Use `shll list --json`, not `shll skill`: it covers the whole roster regardless of install status and carries the `repo` field.
 
    The roster is whatever the **installed** shll knows. If a tool was added or renamed in a newer shll release, run `shll update` first.
 

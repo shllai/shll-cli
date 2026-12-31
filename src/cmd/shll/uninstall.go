@@ -24,7 +24,7 @@ const uninstallAbortedMsg = "Aborted — nothing was uninstalled."
 const uninstallNoTTYHint = "shll uninstall: refusing to uninstall without confirmation on a non-interactive stdin — pass --yes to proceed"
 const uninstallPlanHeader = "The following will be uninstalled:"
 const uninstallNothingMsg = "Nothing to uninstall."
-const desktopUninstallGuidance = "Quit the desktop app first. On Linux, run 'rk desktop uninstall' before removing the suite. On macOS, move HexoKit.app to the Trash."
+const desktopUninstallGuidance = "Quit the desktop app first. On Linux, run 'hexokit desktop uninstall' before removing the suite. On macOS, move HexoKit.app to the Trash."
 const delegatedUninstallNote = "managed separately. " + desktopUninstallGuidance
 
 const (
@@ -76,7 +76,7 @@ func newUninstallCmd() *cobra.Command {
 		Long: `Uninstall the HexoKit toolkit or an independent Grid profile.
 
 With no arguments, shll uninstall removes every direct-installed roster tool
-(` + "`hexokit`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `), managed ` + "`tmux`" + ` and
+(` + "`hexokit`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`" + `), ` + "`hexokit-tmux`" + ` and
 managed ` + "`gmux`" + ` (` + "`gmux`" + `, ` + "`gmuxd`" + `, when installed under shll's managed root),
 managed Linux ` + "`grid-desktop`" + `, and ` + "`shll`" + ` itself. When Homebrew is present and legacy
 ` + "`sahil87/tap/*`" + ` formulas remain installed, those are removed too. The HexoKit desktop
@@ -186,7 +186,7 @@ func runUninstallWithOptions(ctx context.Context, stdin io.Reader, stdout, stder
 
 	for _, d := range directTargets {
 		if err := removeDirectTarget(home, d); err != nil {
-			fmt.Fprintf(stderr, uninstallDirectFailedFmt+"\n", d.tool.Name, err)
+			fmt.Fprintf(stderr, uninstallDirectFailedFmt+"\n", d.tool.label(), err)
 			anyFailed = true
 			continue
 		}
@@ -243,80 +243,18 @@ func collectDirectUninstallTargets(home string) []uninstallTarget {
 	if home == "" {
 		return nil
 	}
+	// Reverse toolkit order: hexokit first. gridd goes with grid's entry, and the
+	// delegated desktop app is managed separately.
 	var targets []uninstallTarget
-	for i := len(Roster) - 1; i >= 0; i-- {
-		t := Roster[i]
-		if !t.directManaged() {
+	order := toolkitOrder()
+	slices.Reverse(order)
+	for _, t := range order {
+		if t.delegated() || t.Name == griddToolName {
 			continue
 		}
-		symlinks := t.Symlinks
-		extraPresent := false
-		if t.Name == gridToolName {
-			symlinks = []string{releases.GridBinaryName, releases.GriddBinaryName}
-			extraPresent = releases.GriddLinkPresent(home)
+		if target, ok := directUninstallTarget(home, t); ok {
+			targets = append(targets, target)
 		}
-		if ver, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
-			targets = append(targets, uninstallTarget{
-				tool:     t,
-				version:  ver,
-				symlinks: symlinks,
-				isDirect: true,
-				hasInit:  len(t.ShellInit) > 0,
-			})
-		} else if _, err := os.Stat(releases.ToolLibexecDir(home, t.Name)); err == nil || extraPresent {
-			targets = append(targets, uninstallTarget{
-				tool:     t,
-				symlinks: symlinks,
-				isDirect: true,
-				hasInit:  len(t.ShellInit) > 0,
-			})
-		}
-	}
-
-	if ver, ok := releases.InstalledVersion(home, releases.GridDesktopName, releases.GridDesktopAppImageBin); ok {
-		targets = append(targets, uninstallTarget{
-			tool:     gridDesktopTool,
-			version:  ver,
-			symlinks: []string{releases.GridDesktopName},
-			isDirect: true,
-		})
-	} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.GridDesktopName)); err == nil {
-		targets = append(targets, uninstallTarget{
-			tool:     gridDesktopTool,
-			symlinks: []string{releases.GridDesktopName},
-			isDirect: true,
-		})
-	}
-
-	if ver, ok := releases.InstalledVersion(home, releases.TmuxBinaryName, releases.TmuxBinaryName); ok {
-		targets = append(targets, uninstallTarget{
-			tool:     Tool{Name: releases.TmuxBinaryName},
-			version:  ver,
-			symlinks: []string{releases.TmuxBinaryName},
-			isDirect: true,
-		})
-	} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.TmuxBinaryName)); err == nil {
-		targets = append(targets, uninstallTarget{
-			tool:     Tool{Name: releases.TmuxBinaryName},
-			symlinks: []string{releases.TmuxBinaryName},
-			isDirect: true,
-		})
-	}
-
-	gmuxBins := []string{releases.GmuxBinaryName, releases.GmuxDaemonName}
-	if ver, ok := releases.InstalledVersion(home, releases.GmuxBinaryName, releases.GmuxBinaryName); ok {
-		targets = append(targets, uninstallTarget{
-			tool:     Tool{Name: releases.GmuxBinaryName},
-			version:  ver,
-			symlinks: gmuxBins,
-			isDirect: true,
-		})
-	} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.GmuxBinaryName)); err == nil {
-		targets = append(targets, uninstallTarget{
-			tool:     Tool{Name: releases.GmuxBinaryName},
-			symlinks: gmuxBins,
-			isDirect: true,
-		})
 	}
 
 	if ver, ok := releases.InstalledVersion(home, shllSelf.Name, shllSelf.primaryBinary()); ok {
@@ -344,6 +282,30 @@ func collectDirectUninstallTargets(home string) []uninstallTarget {
 	return targets
 }
 
+// directUninstallTarget describes what is on disk for one toolkit tool under
+// home. ok is false when there is nothing to remove.
+func directUninstallTarget(home string, t Tool) (uninstallTarget, bool) {
+	target := uninstallTarget{tool: t, symlinks: t.Symlinks, isDirect: true, hasInit: len(t.ShellInit) > 0}
+	binary := t.primaryBinary()
+	extraPresent := false
+	switch t.Name {
+	case tmuxTool.Name:
+		target.symlinks = []string{releases.TmuxBinaryName}
+	case gridToolName:
+		target.symlinks = []string{releases.GridBinaryName, releases.GriddBinaryName}
+		extraPresent = releases.GriddLinkPresent(home)
+	case gridDesktopToolName:
+		target.symlinks = []string{releases.GridDesktopName}
+		binary = releases.GridDesktopAppImageBin
+	}
+	if ver, ok := releases.InstalledVersion(home, t.Name, binary); ok {
+		target.version = ver
+		return target, true
+	}
+	_, err := os.Stat(releases.ToolLibexecDir(home, t.Name))
+	return target, err == nil || extraPresent
+}
+
 func collectBrewUninstallTargets(stdout io.Writer, inventory map[string]string, directTargets []uninstallTarget) []uninstallTarget {
 	directSet := make(map[string]bool, len(directTargets))
 	for _, d := range directTargets {
@@ -351,7 +313,9 @@ func collectBrewUninstallTargets(stdout io.Writer, inventory map[string]string, 
 	}
 
 	var targets []uninstallTarget
-	for _, tool := range Roster {
+	roster := slices.Clone(Roster)
+	slices.Reverse(roster)
+	for _, tool := range roster {
 		if tool.delegated() {
 			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, delegatedUninstallNote)
 			continue
@@ -368,7 +332,6 @@ func collectBrewUninstallTargets(stdout io.Writer, inventory map[string]string, 
 			fmt.Fprintf(stdout, "%s: %s\n", tool.Name, notInstalledLabel)
 		}
 	}
-	slices.Reverse(targets)
 	if version, installed := inventory[shllFormula]; installed {
 		self := shllSelf
 		self.Formula = shllFormula
@@ -533,7 +496,7 @@ func runGridProfileUninstall(stdin io.Reader, stdout, stderr io.Writer, home str
 	anyFailed := false
 	for _, d := range targets {
 		if err := removeDirectTarget(home, d); err != nil {
-			fmt.Fprintf(stderr, uninstallDirectFailedFmt+"\n", d.tool.Name, err)
+			fmt.Fprintf(stderr, uninstallDirectFailedFmt+"\n", d.tool.label(), err)
 			anyFailed = true
 			continue
 		}
@@ -587,7 +550,7 @@ func printMixedUninstallPreview(stdout io.Writer, home string, directTargets, br
 			cmd = fmt.Sprintf("remove %s", releases.ToolLibexecDir(home, d.tool.Name))
 		}
 		rows = append(rows, previewRow{
-			label: d.tool.Name,
+			label: d.tool.label(),
 			cmd:   cmd,
 		})
 	}
@@ -630,8 +593,8 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 	fmt.Fprintln(stdout, uninstallPlanHeader)
 	width := 0
 	for _, a := range actionable {
-		if len(a.tool.Name) > width {
-			width = len(a.tool.Name)
+		if len(a.tool.label()) > width {
+			width = len(a.tool.label())
 		}
 	}
 	showShellHint := false
@@ -639,7 +602,7 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 	stopDaemon := false
 	stopGridDaemon := false
 	for _, a := range actionable {
-		pad := strings.Repeat(" ", width-len(a.tool.Name))
+		pad := strings.Repeat(" ", width-len(a.tool.label()))
 		version := a.version
 		if version == "" {
 			version = "?"
@@ -648,7 +611,7 @@ func printRemovalPlan(stdout io.Writer, actionable []uninstallTarget) {
 		if a.isDirect {
 			targetLabel = "direct"
 		}
-		fmt.Fprintf(stdout, "%s%s%s%s%s  (%s)\n", previewIndent, a.tool.Name, pad, previewGap, targetLabel, version)
+		fmt.Fprintf(stdout, "%s%s%s%s%s  (%s)\n", previewIndent, a.tool.label(), pad, previewGap, targetLabel, version)
 		showShellHint = showShellHint || a.isSelf || a.hasInit
 		showAgentHint = showAgentHint || a.isSelf || a.tool.Name == hexokitToolName
 		stopDaemon = stopDaemon || a.tool.Name == hexokitToolName

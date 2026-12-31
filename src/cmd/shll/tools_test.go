@@ -12,16 +12,15 @@ import (
 	"github.com/shllai/shll-cli/internal/releases"
 )
 
-// TestRosterOrder pins the exact roster contract: importance-descending with
-// dependency adjacency — run-kit first, rk-desktop immediately after it (its
-// `rk desktop …` delegations need the run-kit binary), then the rest in the
-// order the change resolved. Every roster-driven surface (install/update/
+// TestRosterOrder pins the exact roster contract: the small tools first, grid,
+// then hexokit with hexokit-desktop immediately after it (its `hexokit desktop …`
+// delegations need the hexokit binary). Every roster-driven surface (install/update/
 // uninstall walk order, list/doctor/version row order, shell-init composition)
 // inherits this order from the single slice, so the exact sequence IS the
 // contract — a comment cannot fail CI, so this test guards against an
 // accidental reorder.
 func TestRosterOrder(t *testing.T) {
-	want := []string{"hexokit", "rk-desktop", "grid", "fab-kit", "gig", "wt", "idea", "tu", "hop"}
+	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "grid", "hexokit", "hexokit-desktop"}
 	if len(Roster) != len(want) {
 		t.Fatalf("len(Roster) = %d, want %d", len(Roster), len(want))
 	}
@@ -33,13 +32,13 @@ func TestRosterOrder(t *testing.T) {
 }
 
 // TestRosterBrewManagedShape pins the brew-vs-delegated split: every roster
-// entry except rk-desktop is brew-managed (Formula set, no Install argv, no
+// entry except hexokit-desktop is brew-managed (Formula set, no Install argv, no
 // Probe), and the invariants the brew helpers rely on hold (a brew-managed tool
 // always has a tap-qualified formula).
 func TestRosterBrewManagedShape(t *testing.T) {
 	for _, tool := range Roster {
 		if !tool.brewManaged() {
-			continue // the delegated seam is pinned by TestRkDesktopEntry
+			continue // the delegated seam is pinned by TestHexokitDesktopEntry
 		}
 		if !strings.HasPrefix(tool.Formula, formulaPrefix) {
 			t.Errorf("%s: Formula = %q, want tap-qualified (%s<name>)", tool.Name, tool.Formula, formulaPrefix)
@@ -53,43 +52,43 @@ func TestRosterBrewManagedShape(t *testing.T) {
 	}
 }
 
-// TestRkDesktopEntry pins the roster's first delegated (non-brew) entry: no
+// TestHexokitDesktopEntry pins the roster's first delegated (non-brew) entry: no
 // Formula (no brew helper may touch it), install/update delegating to
-// `rk desktop install`/`rk desktop update`, the installed-probe parsing the
-// `Installed:` line of `rk desktop status`, Repo pointing at hexokit (it ships
+// `hexokit desktop install`/`hexokit desktop update`, the installed-probe parsing the
+// `Installed:` line of `hexokit desktop status`, Repo pointing at hexokit (it ships
 // with hexokit — no repo of its own), no shell-init, and a SkillHint (required
 // of every entry by TestRosterSkillHints).
-func TestRkDesktopEntry(t *testing.T) {
-	tool, ok := rosterTool("rk-desktop")
+func TestHexokitDesktopEntry(t *testing.T) {
+	tool, ok := rosterTool("hexokit-desktop")
 	if !ok {
-		t.Fatal("rk-desktop missing from Roster")
+		t.Fatal("hexokit-desktop missing from Roster")
 	}
 	if tool.brewManaged() {
-		t.Errorf("rk-desktop Formula = %q, want empty (delegated, non-brew)", tool.Formula)
+		t.Errorf("hexokit-desktop Formula = %q, want empty (delegated, non-brew)", tool.Formula)
 	}
-	if got := strings.Join(tool.Install, " "); got != "rk desktop install" {
-		t.Errorf("rk-desktop Install = %q, want %q", got, "rk desktop install")
+	if got := strings.Join(tool.Install, " "); got != "hexokit desktop install" {
+		t.Errorf("hexokit-desktop Install = %q, want %q", got, "hexokit desktop install")
 	}
-	if got := strings.Join(tool.Update, " "); got != "rk desktop update" {
-		t.Errorf("rk-desktop Update = %q, want %q", got, "rk desktop update")
+	if got := strings.Join(tool.Update, " "); got != "hexokit desktop update" {
+		t.Errorf("hexokit-desktop Update = %q, want %q", got, "hexokit desktop update")
 	}
 	if tool.Probe == nil {
-		t.Fatal("rk-desktop Probe = nil, want the `rk desktop status` probe spec")
+		t.Fatal("hexokit-desktop Probe = nil, want the `hexokit desktop status` probe spec")
 	}
-	if got := strings.Join(tool.Probe.Argv, " "); got != "rk desktop status" {
-		t.Errorf("rk-desktop Probe.Argv = %q, want %q", got, "rk desktop status")
+	if got := strings.Join(tool.Probe.Argv, " "); got != "hexokit desktop status" {
+		t.Errorf("hexokit-desktop Probe.Argv = %q, want %q", got, "hexokit desktop status")
 	}
 	if tool.Probe.LinePrefix != "Installed:" || tool.Probe.AbsentValue != "not installed" {
-		t.Errorf("rk-desktop Probe = %+v, want LinePrefix %q / AbsentValue %q", tool.Probe, "Installed:", "not installed")
+		t.Errorf("hexokit-desktop Probe = %+v, want LinePrefix %q / AbsentValue %q", tool.Probe, "Installed:", "not installed")
 	}
 	if tool.Repo != "hexokit" {
-		t.Errorf("rk-desktop Repo = %q, want %q (it ships in the hexokit repo)", tool.Repo, "hexokit")
+		t.Errorf("hexokit-desktop Repo = %q, want %q (it ships in the hexokit repo)", tool.Repo, "hexokit")
 	}
 	if len(tool.ShellInit) != 0 {
-		t.Errorf("rk-desktop must not carry ShellInit (no shell integration)")
+		t.Errorf("hexokit-desktop must not carry ShellInit (no shell integration)")
 	}
 	if tool.SkillHint == "" {
-		t.Error("rk-desktop SkillHint must be non-empty (TestRosterSkillHints contract)")
+		t.Error("hexokit-desktop SkillHint must be non-empty (TestRosterSkillHints contract)")
 	}
 }
 
@@ -97,16 +96,16 @@ func TestRkDesktopEntry(t *testing.T) {
 // on run-kit's errDesktopMacOnly message substring — never a hardcoded darwin
 // check — so a platform refusal is distinguishable from a real failure.
 func TestIsRkDesktopRefusal(t *testing.T) {
-	if !isRkDesktopRefusal([]byte("Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n")) {
+	if !isDesktopRefusal([]byte("Error: rk desktop is macOS-only (the shell is packaged as a macOS .app)\n")) {
 		t.Error("macOS-only refusal message not detected")
 	}
-	if !isRkDesktopRefusal([]byte("Error: xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)\n")) {
+	if !isDesktopRefusal([]byte("Error: xk desktop requires a graphical display on Linux (no DISPLAY or WAYLAND_DISPLAY set; pass --force to install anyway)\n")) {
 		t.Error("headless Linux refusal message not detected")
 	}
-	if isRkDesktopRefusal([]byte("Installed: v1.2.3\n")) {
+	if isDesktopRefusal([]byte("Installed: v1.2.3\n")) {
 		t.Error("ordinary status output misdetected as a refusal")
 	}
-	if isRkDesktopRefusal(nil) {
+	if isDesktopRefusal(nil) {
 		t.Error("empty output misdetected as a refusal")
 	}
 }
@@ -126,9 +125,9 @@ func TestRosterDirectPackagingSpecs(t *testing.T) {
 		"hop":     "hop-{os}-{arch}.tar.gz",
 	}
 	for _, tool := range Roster {
-		if tool.Name == "rk-desktop" {
+		if tool.Name == "hexokit-desktop" {
 			if tool.directManaged() {
-				t.Error("rk-desktop must remain delegated (not directManaged)")
+				t.Error("hexokit-desktop must remain delegated (not directManaged)")
 			}
 			continue
 		}
@@ -180,7 +179,7 @@ func TestShllSelf_Descriptor(t *testing.T) {
 func TestShllSelf_NotInRoster(t *testing.T) {
 	// The descriptor must NOT have leaked into Roster (Constitution III +
 	// roster-order invariant). Roster stays exactly the 9 managed sub-tools
-	// (7 legacy brew-capable + direct-only grid + delegated rk-desktop).
+	// (7 legacy brew-capable + direct-only grid + delegated hexokit-desktop).
 	if len(Roster) != 9 {
 		t.Errorf("len(Roster) = %d, want 9 (managed sub-tools only)", len(Roster))
 	}
@@ -504,13 +503,13 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 		want []string
 	}{
 		{"install", newInstallCmd().Long, []string{
-			"(`hexokit`, `rk-desktop`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
+			"(`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`)",
 		}},
 		{"update", newUpdateCmd().Long, []string{
-			"Valid targets are shll, hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop, gridd, grid-desktop, gmux.",
+			"Valid targets are shll, fab-kit, gig, wt, idea, tu, hop, gmux, grid, gridd, grid-desktop, hexokit, hexokit-desktop.",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
-			"(`hexokit`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`)",
+			"(`hexokit`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`)",
 		}},
 	}
 	for _, c := range cases {
@@ -552,7 +551,7 @@ func TestRosterGridAndManagedGmux_Resolution(t *testing.T) {
 		t.Fatalf("lookupManagedTool(gmux) = (%+v, %v)", gmux, ok)
 	}
 
-	// resolveTargets accepts grid and gmux in deterministic Roster-then-Engine order.
+	// resolveTargets accepts grid and gmux in deterministic toolkit order.
 	selected, selfSelected, aliased, err := resolveTargets([]string{"gmux", "wt", "grid"})
 	if err != nil {
 		t.Fatalf("resolveTargets err = %v", err)
@@ -560,8 +559,8 @@ func TestRosterGridAndManagedGmux_Resolution(t *testing.T) {
 	if selfSelected || len(aliased) != 0 {
 		t.Errorf("selfSelected=%v aliased=%v, want false/empty", selfSelected, aliased)
 	}
-	if got := toolNames(selected); !slices.Equal(got, []string{"grid", "wt", "gmux"}) {
-		t.Errorf("selected = %v, want [grid wt gmux]", got)
+	if got := toolNames(selected); !slices.Equal(got, []string{"wt", "gmux", "grid"}) {
+		t.Errorf("selected = %v, want [wt gmux grid]", got)
 	}
 
 	// Removed canary and hexomux tokens are rejected as unknown targets.
@@ -571,9 +570,9 @@ func TestRosterGridAndManagedGmux_Resolution(t *testing.T) {
 		}
 	}
 
-	// validTargets lists grid in roster order, ends with gmux, and includes gridd and grid-desktop.
+	// validTargets follows the toolkit order, Grid profiles and engines included.
 	vt := validTargets()
-	if !strings.Contains(vt, "rk-desktop, grid, fab-kit") || !strings.Contains(vt, "gridd, grid-desktop, gmux") || !strings.HasSuffix(vt, ", gmux") {
+	if vt != "shll, fab-kit, gig, wt, idea, tu, hop, gmux, grid, gridd, grid-desktop, hexokit, hexokit-desktop" {
 		t.Errorf("validTargets = %q", vt)
 	}
 	for _, forbidden := range []string{"hexokit-grid", "xk-grid", "hexomux"} {
@@ -686,5 +685,48 @@ func TestGridProfiles_ParseAndResolveTargets(t *testing.T) {
 	// Non-Grid targets fail fast.
 	if _, err := parseGridProfileArgs("install", false, []string{"hop"}); err == nil {
 		t.Fatal("parseGridProfileArgs(hop) = nil, want error")
+	}
+}
+
+// TestToolkitOrder pins the one order every command shows the toolkit in.
+func TestToolkitOrder(t *testing.T) {
+	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "gridd", "grid-desktop", "hexokit", "hexokit-desktop"}
+	var got []string
+	for _, tool := range toolkitOrder() {
+		got = append(got, tool.label())
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("toolkitOrder = %v, want %v", got, want)
+	}
+}
+
+// TestRetiredDesktopName_SilentAndUnadvertised: `rk-desktop` still resolves, with
+// no rename notice, and never appears in an advertised list.
+func TestRetiredDesktopName_SilentAndUnadvertised(t *testing.T) {
+	const old = "rk-desktop"
+	selected, _, aliased, err := resolveTargets([]string{old})
+	if err != nil {
+		t.Fatalf("resolveTargets(%q) err = %v", old, err)
+	}
+	if got := toolNames(selected); !slices.Equal(got, []string{hexokitDesktopToolName}) || len(aliased) != 0 {
+		t.Errorf("selected = %v aliased = %v, want [%s] and no notice", got, aliased, hexokitDesktopToolName)
+	}
+	specs, err := parseChangelogSpecs([]string{old})
+	if err != nil || len(specs) != 1 || specs[0].name != hexokitDesktopToolName {
+		t.Errorf("parseChangelogSpecs(%q) = %+v, %v", old, specs, err)
+	}
+	if strings.Contains(validTargets(), old) {
+		t.Errorf("validTargets advertises %q", old)
+	}
+	if strings.Contains(agentSkillDescription(), old) {
+		t.Errorf("agent skill description advertises %q", old)
+	}
+	for _, tool := range Roster {
+		if slices.Contains(tool.probeNames(), old) {
+			t.Errorf("%s probeNames includes %q", tool.Name, old)
+		}
+	}
+	if _, _, _, err := resolveTargets([]string{tmuxDisplayName}); err == nil {
+		t.Errorf("%s must not be a target", tmuxDisplayName)
 	}
 }

@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self, every roster tool (including `grid`), and managed `shllai/tmux` and `shllai/gmux`: `--source released|github` (default `released`), legacy-name manifest fallback, direct/PATH/optional-brew probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
+description: "`shll check-updates` — Brew-free read-only update-check surface for shll-self, every roster tool (including `grid`), `hexokit-tmux` (managed `shllai/tmux`) and `shllai/gmux`: `--source released|github` (default `released`), legacy-name manifest fallback, direct/PATH/optional-brew probes, `--json` contract (schema 1), `notable` threshold semantics, human table, and 0/1/2 exit codes."
 ---
 # cli/check-updates
 
@@ -30,11 +30,11 @@ Two flags:
 
 The flag name, usage string, source names (`sourceReleased`/`sourceGithub`, reused as the enum values), the invalid-value diagnostic (`invalidSourceErrFmt`), schema tag (`checkUpdatesSchema = 1`), and status labels are all named constants (code-quality.md — no magic strings).
 
-## The sweep target set — shll-first, roster order, then managed `tmux` and `gmux`
+## The sweep target set — shll first, then `suiteTools()` in toolkit order
 
-`checkUpdateTargets()` builds the sweep: **shll itself first** (`repo: shllSelf.Repo` = `"shll-cli"`, the unified [shll-first ordering principle](/cli/commands.md#unified-shll-first-ordering--the-principle)), then every `Roster` tool in roster order (including `grid` with `isGrid: true`), then managed `shllai/tmux` (`name: "tmux"`, `formula: "tmux"`, `repo: releases.TmuxRepo`, `isTmux: true`), then managed `shllai/gmux` (`name: "gmux"`, `formula: "gmux"`, `repo: releases.GmuxRepo`, `isGmux: true`). None of `shll`, `tmux`, or `gmux` is added to `Roster` (Constitution III — `TestShllSelf_NotInRoster` / `TestRosterOrder`).
+`checkUpdateTargets()` builds the sweep: **shll itself first** (`repo: shllSelf.Repo` = `"shll-cli"`, the unified [shll-first ordering principle](/cli/commands.md#unified-shll-first-ordering--the-principle)), then `suiteTools()` in [toolkit order](/cli/commands.md#the-toolkit-order), each built by `checkTargetFor(t)`, which names the target `t.label()` and sets `isTmux` / `isGmux` / `isGrid` from `t.Name`. The managed tmux is named `hexokit-tmux` in text and JSON, while its `formula` stays `tmux` and its manifest lookup keys on `tool.Name` (`tmux`), falling back to the target name for shll-self and then to `LegacyNames`. `shll`, `tmux` and `gmux` are not in `Roster` (Constitution III — `TestShllSelf_NotInRoster` / `TestRosterOrder`).
 
-shll-self's installed anchor is its direct-managed version (falling back to brew when `sahil87/tap` is tapped or non-`dev` `shllSelfVersion()`). Each `checkTarget` carries the tap-relative `formulaLeaf` (`strings.TrimPrefix(Formula, formulaPrefix)` → `hexokit`, `shll`) emitted as the JSON `formula` field, the fully-qualified `brewFormula`, the `repo` slug, and the roster `tool` itself (zero for shll-self, `tmux`, and `gmux`). A **delegated (non-brew) roster tool carries no `brewFormula`** (t26g): its `formulaLeaf` falls back to its `Name` and its installed anchor resolves through its `Probe` spec (`probeToolInstalledVersion` → `rk desktop status`), never a brew read — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
+shll-self's installed anchor is its direct-managed version (falling back to brew when `sahil87/tap` is tapped or non-`dev` `shllSelfVersion()`). Each `checkTarget` carries the tap-relative `formulaLeaf` (`strings.TrimPrefix(Formula, formulaPrefix)` → `hexokit`, `shll`) emitted as the JSON `formula` field, the fully-qualified `brewFormula`, the `repo` slug, and the `tool` descriptor itself (zero for shll-self). A **delegated (non-brew) roster tool carries no `brewFormula`** (t26g): its `formulaLeaf` falls back to its `Name` and its installed anchor resolves through its `Probe` spec (`probeToolInstalledVersion` → `hexokit desktop status`), never a brew read — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
 
 ### Managed `tmux`, `gmux`, and `grid` rows (`resolveTmuxTarget`, `resolveGmuxTarget`, `resolveGridTarget`, `resolveDirectEngineLatest`)
 
@@ -62,7 +62,7 @@ The freshness caveat is accepted: `versions.json` regenerates on site deploys fr
 
 ## Resolution — concurrent, order-preserving
 
-`resolveCheckUpdates` resolves every target **concurrently** (one goroutine per target, results written into a fixed-size slice **indexed by position** so output stays shll-first roster order — the `resolveChangelog`/`probeInstalled` pattern). `resolveOneTarget` resolves the installed version via `probeInstalledVersionAny(ctx, home, ..., hasLegacyTap)` (checking direct managed `libexec/<tool>/current` first, then `--version` on `PATH` / delegated `Probe` spec, and falling back to `brew list` only when the per-invocation `newLegacyBrewTapChecker(ctx)` reports `sahil87/tap` tapped; for `shll`, checking `libexec/shll/current`, then optional `brew list` when `sahil87/tap` is tapped, then non-`dev` `shllSelfVersion()`). Homebrew is not required. (371o)
+`resolveCheckUpdates` resolves every target **concurrently** (one goroutine per target, results written into a fixed-size slice **indexed by position** so output stays shll-first toolkit order — the `resolveChangelog`/`probeInstalled` pattern). `resolveOneTarget` resolves the installed version via `probeInstalledVersionAny(ctx, home, ..., hasLegacyTap)` (checking direct managed `libexec/<tool>/current` first, then `--version` on `PATH` / delegated `Probe` spec, and falling back to `brew list` only when the per-invocation `newLegacyBrewTapChecker(ctx)` reports `sahil87/tap` tapped; for `shll`, checking `libexec/shll/current`, then optional `brew list` when `sahil87/tap` is tapped, then non-`dev` `shllSelfVersion()`). Homebrew is not required. (371o)
 
 `rowResolved` (both `installed` and `latest` non-empty) is the JSON unresolvable-row emit condition. `rowUpdateAvailable` is `installed < latest` via `changelog.CompareVer`.
 
@@ -101,7 +101,7 @@ Pinned by `TestCheckUpdates_JSONContractReleased` (field values incl. the litera
 
 ## Human (non-`--json`) output
 
-`writeCheckUpdatesTable` — a column-aligned, self-labeling `tabwriter` table in the `shll version` style (same tabwriter config; shll first, roster order): `name`, the version cell, the status cell. Deliberately **no** `▸`/`==>` per-tool headers and **no** summary tail — the per-tool-output-separation spec scopes headers to commands that stream sub-tool output and excludes read-only self-labeling aggregations (the `version` precedent). `check-updates` streams no sub-tool output.
+`writeCheckUpdatesTable` — a column-aligned, self-labeling `tabwriter` table in the `shll version` style (same tabwriter config; shll first, toolkit order): `name`, the version cell, the status cell. Deliberately **no** `▸`/`==>` per-tool headers and **no** summary tail — the per-tool-output-separation spec scopes headers to commands that stream sub-tool output and excludes read-only self-labeling aggregations (the `version` precedent). `check-updates` streams no sub-tool output.
 
 `checkUpdateCells` derives one row's version + status:
 
@@ -156,7 +156,7 @@ There is **no distinct exit code for "notable updates exist"** — verdicts are 
 **Rejected**: coupling release order (requiring the site to rename its row before or in lockstep with shll — a cross-repo sequencing constraint for a lookup a loop absorbs); a manifest-side alias table (a schema change for a shll-side concern); inlining the loop in `resolveOneTarget` (a named helper keeps the lookup testable and single-sourced).
 *Introduced by*: 260928-guq7-hexokit-roster-rename
 
-#### Managed `tmux` row appended after `Roster` using `releases.CompareTmuxVersion`
+#### Managed `tmux` row built from `suiteTools()` using `releases.CompareTmuxVersion`
 **Decision**: Append a dedicated `tmux` target after `Roster` in `checkUpdateTargets()` (outside `Roster`), probe managed `releases.InstalledVersion` with fallback to system `tmux -V` or `"none"` (without spawning an ephemeral tmux server), resolve `latest` from `manifest.Tools["tmux"]` with a `versions.LatestGitHubTag` fallback on `--source released`, and evaluate `update_available` via `!tmuxManaged || releases.CompareTmuxVersion(latest, installed) > 0` and `notable` via `rowUpdateAvailable(r) && notify != versions.NotifyNever`.
 **Why**: `changelog.CompareVer` compares only leading numeric dot-components (`3.8` vs `3.8` → `0`) and ignores letter/`-hk<N>` suffixes (`3.8a-hk1` vs `3.8a-hk3`), which would falsely treat behind or stock tmux as up to date. Appending `tmux` after `Roster` matches `shll doctor` ordering and keeps `Roster` unchanged (Constitution III).
 **Rejected**: Adding `tmux` to `Roster` (violates Constitution III and `TestRosterOrder`); using `changelog.CompareVer`/`versions.Notable` (returns `false` on `3.8a → 3.8a-hk3` and `3.8a-hk1 → 3.8a-hk3`); calling `probeTmuxStatus` directly (spawns an ephemeral tmux server for `#{hexokit_features}`).

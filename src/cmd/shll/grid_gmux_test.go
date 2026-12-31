@@ -81,7 +81,7 @@ func TestUpdate_ManagedGmuxLifecycleAndDigest(t *testing.T) {
 			if isRkDesktopProbe(req) {
 				return rkDesktopStatusResult(true)
 			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
 				return proc.Result{}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
@@ -125,7 +125,7 @@ func TestUpdate_ManagedGmuxLifecycleAndDigest(t *testing.T) {
 			if isRkDesktopProbe(req) {
 				return rkDesktopStatusResult(true)
 			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
 				return proc.Result{}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
@@ -206,7 +206,7 @@ func TestUpdate_ManagedGmuxLifecycleAndDigest(t *testing.T) {
 			if isRkDesktopProbe(req) {
 				return rkDesktopStatusResult(true)
 			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
 				return proc.Result{}
 			}
 			return proc.Result{Err: proc.ErrNotFound}
@@ -295,7 +295,7 @@ func TestUpdate_GridAndGmuxDefaultProvisioningAndTargetedCommands(t *testing.T) 
 			if isRkDesktopProbe(req) {
 				return rkDesktopStatusResult(true)
 			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
 				return proc.Result{}
 			}
 			return proc.Result{Err: proc.ErrNotFound}

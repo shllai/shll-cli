@@ -1,12 +1,12 @@
 ---
 type: memory
-description: "`shll doctor` — read-only per-tool verification (binary on PATH, version, `/Cellar/`-scoped trust, shell-init wired; `rk-desktop` probe; `grid` + `gridd` alignment/`code-bridge/`, `tmux >= 3.8`, `gmux` (+ `gmuxd`), and `grid-desktop` checks with profile scoping), `OK`/`WARN`/`FAIL` markers, `--json`, any-FAIL→exit-1."
+description: "`shll doctor` — read-only per-tool verification (binary on PATH, version, `/Cellar/`-scoped trust, shell-init wired; `hexokit-desktop` probe; `grid` + `gridd` alignment/`code-bridge/`, `tmux >= 3.8`, `gmux` (+ `gmuxd`), and `grid-desktop` checks with profile scoping), `OK`/`WARN`/`FAIL` markers, `--json`, any-FAIL→exit-1."
 ---
 # cli/doctor
 
 `shll doctor` — verifies that every roster tool is installed, runnable, and (where applicable) wired into the shell. One status line per tool with an `OK` / `WARN` / `FAIL` marker; each non-OK line carries an actionable suggestion. Exits non-zero if **any** tool is FAIL, so it is scriptable in CI. Strictly read-only — it never installs, upgrades, or edits the rc file.
 
-Source: `src/cmd/shll/doctor.go`. Reuses the version probe from `src/cmd/shll/version.go` (`probeVersion` delegates to `probeToolVersion` — inheriting the bounded `versionTimeout` invocation, `normalizeVersion`, AND the `LegacyNames` fallback), the shared delegated probe-line parser `parseProbeStatusLine` (`src/cmd/shll/version.go:157`) for the formula-less rk-desktop entry (t26g), the wiring detector from `src/cmd/shll/shell_setup.go` (`resolveShell`/`resolveRcFile`/`locateBlock`/`blockMatch.hasEval` — read-only), the trust-state primitives from `src/cmd/shll/brew.go` (`brewTrustAvailable` + `brewTrustList`, change 0854 — read-only), `ui.go`'s `colorEnabled` + ANSI constants for optional TTY color, and the `Roster` + `errSilent` from `src/cmd/shll/tools.go` / `main.go`. No new mechanism (Constitution III).
+Source: `src/cmd/shll/doctor.go`. Reuses the version probe from `src/cmd/shll/version.go` (`probeVersion` delegates to `probeToolVersion` — inheriting the bounded `versionTimeout` invocation, `normalizeVersion`, AND the `LegacyNames` fallback), the shared delegated probe-line parser `parseProbeStatusLine` (`src/cmd/shll/version.go:157`) for the formula-less hexokit-desktop entry (t26g), the wiring detector from `src/cmd/shll/shell_setup.go` (`resolveShell`/`resolveRcFile`/`locateBlock`/`blockMatch.hasEval` — read-only), the trust-state primitives from `src/cmd/shll/brew.go` (`brewTrustAvailable` + `brewTrustList`, change 0854 — read-only), `ui.go`'s `colorEnabled` + ANSI constants for optional TTY color, and the `Roster` + `errSilent` from `src/cmd/shll/tools.go` / `main.go`. No new mechanism (Constitution III).
 
 ## Output shape
 
@@ -14,23 +14,24 @@ Text (default), a shll-first row then one tabwriter-aligned line per roster tool
 
 ```
 $ shll doctor
-shll       OK    v0.1.0
-hexokit    OK    v3.0.0
-rk-desktop FAIL           run 'rk desktop install'
-fab-kit    FAIL           installed but 'fab-kit --version' failed — try 'shll update fab-kit' (or 'shll install')
-wt         OK    v1.4.0   wired
-idea       OK    v0.3.1
-tu         WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
-hop        FAIL           run 'shll install'
-tmux       OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
-gmux       OK    v0.1.4   shll-managed
+shll            OK    v0.1.0
+fab-kit         FAIL           installed but 'fab-kit --version' failed — try 'shll update fab-kit' (or 'shll install')
+wt              OK    v1.4.0   wired
+idea            OK    v0.3.1
+tu              WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
+hop             FAIL           run 'shll install'
+hexokit-tmux    OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
+gmux            OK    v0.1.4   shll-managed
+hexokit         OK    v3.0.0   wired
+hexokit-desktop FAIL           run 'hexokit desktop install'
 
-4 of 12 tools have problems. Run the suggested commands above, then re-run shll doctor.
+4 of 10 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
-- Ordering is **shll-first, then roster-declared order (including `grid`), then `tmux`, then `gmux`**: the `shll` row is prepended, followed by the `Roster` in its declared `hexokit, rk-desktop, grid, fab-kit, gig, wt, idea, tu, hop` order, followed by `evaluateTmux` and `evaluateGmux`.
-- **The problem-count denominator is every rendered row, `shll`, `tmux`, and `gmux` included.** The denominator is `len(results)` (`len(Roster)+3`).
-- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK `tmux` row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `grid` or `gmux` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
+- Ordering is **shll-first, then `suiteTools()` in [toolkit order](/cli/commands.md#the-toolkit-order)**, each row built by `evaluateSuiteTool`. The `gmux`, `grid` and tmux rows sit between `hop` and `hexokit`, and `hexokit-desktop` is last.
+- **tmux row name (`evaluateTmux`).** `hexokit-tmux` when the reported tmux is shll-managed, or when none is installed (suggestion `run 'shll install'`); `tmux` when reporting a system tmux, including one below the 3.8 floor.
+- **The problem-count denominator is every rendered row, `shll`, `hexokit-tmux`, and `gmux` included.** The denominator is `len(results)`.
+- The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK tmux row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `grid` or `gmux` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
 - Color: the **OK** marker MAY be colored green on a real TTY (`colorEnabled(stdout)` — TTY + `NO_COLOR` gated, via `markerGlyph`). WARN/FAIL are left plain in both modes (no green-equivalent affordance in `ui.go`'s palette, and the wording carries the signal). `doctor`'s stdout is human-facing, not eval-consumed, so the `shell-init` eval-safety color exception does NOT apply here — color is appropriate, mirroring `update`/`install`.
 - The problem-count tail (`%d of %d tools have problems. ...`) is printed only when at least one tool is non-OK (WARN counts as a "problem" for the tail count, even though WARN does not affect the exit code).
 
@@ -48,23 +49,23 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 6. **`grid` (`evaluateGrid`)** — calls `probeGridStatus(ctx, home)` (`src/cmd/shll/direct.go`). Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGridLinkBroken`) when `st.ManagedVersion != "" && !st.LinkValid` (broken or foreign colliding `bin/grid`), `FAIL` (`suggestGridUnreportable`) when `!st.VersionOK`, `WARN` (`suggestPathCollisionFmt`) when managed `grid` is shadowed on `PATH` by a non-shll binary. When `st.Managed && st.GriddPresent`, also validates `st.GriddAligned` (`FAIL` `suggestGriddMisaligned`), `st.GriddVersionOK` (`FAIL` `suggestGriddUnreportable`), `hasPartialCodeBridge` (`FAIL` `suggestCodeBridgeIncomplete`), and `st.GriddShadowedBy` (`WARN` `suggestPathCollisionFmt`), populating `gridd_aligned` and `code_bridge_present` (`*bool`, `omitempty`) on the result.
 7. **`gridd` (`evaluateGridd`) & `grid-desktop` (`evaluateGridDesktop`) — profile-scoped rows**:
    - `shll doctor grid`: evaluates `[grid]` only (exits `0` on a healthy standalone client without `gridd`, `gmux`, or `tmux`).
-   - `shll doctor gridd`: evaluates `[grid, gridd, gmux]` (`evaluateGridd` checks `GriddPresent`, `GriddAligned`, `GriddVersionOK`, `hasPartialCodeBridge`, and `GriddShadowedBy`; exits `0` on a healthy headless server without `tmux` or `grid-desktop`).
+   - `shll doctor gridd`: evaluates `[gmux, grid, gridd]` (`evaluateGridd` checks `GriddPresent`, `GriddAligned`, `GriddVersionOK`, `hasPartialCodeBridge`, and `GriddShadowedBy`; exits `0` on a healthy headless server without `tmux` or `grid-desktop`).
    - `shll doctor grid-desktop`: evaluates `[grid-desktop]` via `probeGridDesktopStatus` (`OK` when `GridDesktopInstalled` succeeds; `FAIL` with `suggestGridDesktopMissing` or refusal note otherwise).
-   - `shll doctor grid --all`: evaluates `[grid, gridd, gmux, grid-desktop]`. Passing `--all` without `grid` alone returns usage exit `2`; non-Grid positional args return usage exit `2`.
+   - `shll doctor grid --all`: evaluates `[gmux, grid, gridd, grid-desktop]`. Passing `--all` without `grid` alone returns usage exit `2`; non-Grid positional args return usage exit `2`.
 8. **`gmux` (`evaluateGmux`)** — calls `probeGmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which inspects managed `<home>/libexec/gmux/current` + `bin/gmux` first (verifying `releases.GmuxInstalled(home)` for `gmuxd` companion completeness and `os.SameFile` identity, and running `<bin> --version` under `versionTimeout`) and falls back to non-managed `PATH` `gmux`. Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGmuxUnreportable`) when `!st.VersionOK`, `FAIL` (`suggestGmuxDaemonMissing`) when `st.ManagedVersion != "" && !st.DaemonPresent`, `WARN` (`suggestPathCollisionFmt`) when managed `gmux` or `gmuxd` is shadowed on `PATH`, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy; any `FAIL` contributes to `anyFail` (exit 1).
 
-**Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`hexokit`, `wt`, `tu`, `hop`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `rk-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
+**Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`wt`, `tu`, `hop`, `hexokit`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `hexokit-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
 
 The wiring fact is a **single rc-file fact** shared by every shell-init tool (shll's composed block covers them all), so `resolveWiringFact(env)` resolves it **once** up front and attributes it to each shell-init-shipping tool's line.
 
 ### Delegated (non-brew) tools — probe-only evaluation
 
-`runDoctor` branches on `tool.brewManaged()` (`Formula != ""`) in the roster loop (`src/cmd/shll/doctor.go:181`): brew-managed tools take `evaluateTool`; a delegated tool (empty `Formula`, delegated `Install` argv + `Probe` spec — today only `rk-desktop`) takes `evaluateDelegatedTool` (`src/cmd/shll/doctor.go:424`), where the `Probe` spec is the **only** check:
+`runDoctor` branches on `tool.brewManaged()` (`Formula != ""`) in the roster loop (`src/cmd/shll/doctor.go:181`): brew-managed tools take `evaluateTool`; a delegated tool (empty `Formula`, delegated `Install` argv + `Probe` spec — today only `hexokit-desktop`) takes `evaluateDelegatedTool` (`src/cmd/shll/doctor.go:424`), where the `Probe` spec is the **only** check:
 
-- The probe argv (`rk desktop status`) runs via `proc.RunCaptured` under the same `versionTimeout` bound as the `--version` probe, and `parseProbeStatusLine` (`src/cmd/shll/version.go:157` — the shared probe-line parser, see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe)) scans stdout for the `Installed:` line.
+- The probe argv (`hexokit desktop status`) runs via `proc.RunCaptured` under the same `versionTimeout` bound as the `--version` probe, and `parseProbeStatusLine` (`src/cmd/shll/version.go:157` — the shared probe-line parser, see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe)) scans stdout for the `Installed:` line.
 - **Installed** (`Installed: v<X>` — any value other than the spec's `AbsentValue`) → **OK**: `on_path:true`, `version_ok:true`, `version` = `normalizeVersion(value)`.
-- **Cleanly absent** (the value equals `AbsentValue` — `Installed: not installed`) → **FAIL** with `suggestDelegatedMissingFmt`, naming the delegated install argv (`run 'rk desktop install'`) — never a `brew install` hint (there is no formula).
-- **Probe unanswerable** (the `rk` prerequisite binary missing from PATH — `proc.ErrNotFound`, a transport error, or a non-zero exit incl. the `rk desktop` unsupported-platform refusal) → **FAIL** with the same delegated install hint (the delegated install command prints the fuller explanation).
+- **Cleanly absent** (the value equals `AbsentValue` — `Installed: not installed`) → **FAIL** with `suggestDelegatedMissingFmt`, naming the delegated install argv (`run 'hexokit desktop install'`) — never a `brew install` hint (there is no formula).
+- **Probe unanswerable** (the `rk` prerequisite binary missing from PATH — `proc.ErrNotFound`, a transport error, or a non-zero exit incl. the `hexokit desktop` unsupported-platform refusal) → **FAIL** with the same delegated install hint (the delegated install command prints the fuller explanation).
 - **Probe unreportable** (no `Installed:` line, or a value that is neither a version nor the absent value) → **FAIL** with `suggestDelegatedUnreportableFmt`.
 
 Delegated tools are **excluded from the formula-trust sub-check and the wiring check** — no formula to trust, no shell-init to wire; the row reports `shell_init:false`, `wired:false` like `idea`/`hexokit`/`fab-kit`. The exit-code contract is unchanged: a delegated FAIL sets `anyFail` in the caller exactly like a brew tool's. (t26g)
@@ -74,7 +75,7 @@ Delegated tools are **excluded from the formula-trust sub-check and the wiring c
 `doctor` prepends an always-OK `shll` row before walking the roster — `results = append(results, shllDoctorResult())` then the per-tool loop (`runDoctor`, `src/cmd/shll/doctor.go:133`). The row is built by `shllDoctorResult()` (`src/cmd/shll/doctor.go:268`), **directly — NOT via `evaluateTool`**, and is deliberately different from a roster tool in three load-bearing ways:
 
 1. **No self-subprocess.** `evaluateTool` always calls `probeVersion`, which spawns `<tool> --version`. `doctor` must not spawn `shll --version` on itself: shll is the running process, so its binary is definitionally on PATH and its version is read from the package `version` var via `shllSelfVersion()` (`src/cmd/shll/tools.go:143` → `normalizeVersion(version)`) — the same source as `shll version`'s own first row, so the two surfaces agree. Building the `doctorResult` directly avoids the circular, wasteful self-spawn.
-2. **Checks 1+2 only — no wiring check.** shll ships no shell-init of its own (shell-init is the [documented eval-safety exception](/cli/shell-init.md#the-deliberate-exception--do-not-unify-onto-the--header)), so it is treated like `idea`/`hexokit`/`fab-kit`/`rk-desktop`: `ShellInit:false`, `Wired:false`, no wiring check applies.
+2. **Checks 1+2 only — no wiring check.** shll ships no shell-init of its own (shell-init is the [documented eval-safety exception](/cli/shell-init.md#the-deliberate-exception--do-not-unify-onto-the--header)), so it is treated like `idea`/`hexokit`/`fab-kit`/`hexokit-desktop`: `ShellInit:false`, `Wired:false`, no wiring check applies.
 3. **Always OK, never touches `anyFail`.** The row's `Status` is hardcoded `markerOK` (binary present + version present), and the prepend in `runDoctor` does **not** run the `if res.Status == markerFail { anyFail = true }` branch that the roster loop runs. So the always-OK shll row **cannot perturb the scriptable any-FAIL→exit-1 contract**: a clean roster still exits 0, a roster with a FAIL still exits 1.
 
 ```go
@@ -145,8 +146,8 @@ suggestGriddUnreportable        = "installed but 'gridd --version' failed — tr
 suggestCodeBridgeIncomplete     = "incomplete code-bridge/ assets — try 'shll update gridd'"                                                       // fixed text
 suggestGridDesktopMissing       = "run 'shll install grid-desktop'"                                                                                // fixed text
 suggestPathCollisionFmt         = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"                           // (shadowPath, binName, shllBinDir)
-suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. rk desktop install) (t26g)
-suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. rk desktop status) (t26g)
+suggestDelegatedMissingFmt      = "run '%s'"                                                                                                      // %s = delegated install argv joined (e.g. hexokit desktop install) (t26g)
+suggestDelegatedUnreportableFmt = "'%s' reported no installed version — try reinstalling it"                                                      // %s = probe argv joined (e.g. hexokit desktop status) (t26g)
 suggestNotWired                 = "not wired — run 'shll setup shell' then 'exec $SHELL'"                                                          // fixed text
 suggestShellUnresolvableFmt     = "cannot verify shell wiring — $SHELL is %q; pass a supported shell environment or run 'shll setup shell zsh'"   // %q = raw $SHELL value
 suggestCorruptBlock             = "shll block in your rc file is corrupted (unclosed sentinel) — fix or remove it manually, then run 'shll setup shell'" // fixed text
@@ -226,7 +227,7 @@ func (tf trustFact) trusts(formula string) bool {
 
 ## `--json` output mode
 
-`shll doctor --json` emits a machine-readable JSON array (a shll-first object, then one object per roster tool in roster order) instead of the aligned text table, so CI can parse structured per-tool results. `--json` is a cobra bool flag on the `doctor` command — a **flag on the command, not a second subcommand** (Constitution VII's "could this be a flag?" test is satisfied).
+`shll doctor --json` emits a machine-readable JSON array (a shll-first object, then one object per suite tool in toolkit order) instead of the aligned text table, so CI can parse structured per-tool results. `--json` is a cobra bool flag on the `doctor` command — a **flag on the command, not a second subcommand** (Constitution VII's "could this be a flag?" test is satisfied).
 
 The array is a marshal of the typed `doctorResult` struct (no hand-built JSON), so text and JSON derive from one source and cannot drift:
 
@@ -251,14 +252,14 @@ type doctorResult struct {
 [
   {"tool": "shll", "status": "OK",   "version": "v0.1.0", "on_path": true,  "version_ok": true,  "shell_init": false, "wired": false, "suggestion": ""},
   {"tool": "wt",  "status": "OK",   "version": "v1.4.0", "on_path": true,  "version_ok": true,  "shell_init": true,  "wired": true,  "suggestion": ""},
-  {"tool": "rk-desktop", "status": "OK", "version": "v1.2.3", "on_path": true, "version_ok": true, "shell_init": false, "wired": false, "suggestion": ""},
   {"tool": "tu",  "status": "WARN", "version": "v2.0.0", "on_path": true,  "version_ok": true,  "shell_init": true,  "wired": false, "suggestion": "not wired — run 'shll setup shell' then 'exec $SHELL'"},
-  {"tool": "hop", "status": "FAIL", "version": "",       "on_path": false, "version_ok": false, "shell_init": true,  "wired": false, "suggestion": "run 'shll install'"}
+  {"tool": "hop", "status": "FAIL", "version": "",       "on_path": false, "version_ok": false, "shell_init": true,  "wired": false, "suggestion": "run 'shll install'"},
+  {"tool": "hexokit-desktop", "status": "OK", "version": "v1.2.3", "on_path": true, "version_ok": true, "shell_init": false, "wired": false, "suggestion": ""}
 ]
 ```
 
 - **The first object is the always-OK shll-first object** (bb7r): `tool:"shll"`, `status:"OK"`, version from the package var, `shell_init:false`, `wired:false`, empty suggestion — see [The prepended shll-first row](#the-prepended-shll-first-row). The array length is `len(Roster)+3` (`shll` + `Roster` + `tmux` + `gmux`, guarded by `TestDoctor_JSONShapeAndExit` and `TestDoctor_GmuxRow`). The shll object carries no distinct self-marker in the doctor schema — the doctor `doctorResult` struct is unchanged; the shll-first *position* identifies it (unlike `list --json`, which adds a `self` field — the two surfaces serve different schemas).
-- `shell_init` is `true` exactly when `len(tool.ShellInit) > 0` (so `idea`/`fab-kit`/`gig`/`rk-desktop` are `false`, and `wired` is `false`/not meaningful for them; `shll` is also `false`). A delegated tool's object is probe-derived: `on_path`/`version_ok`/`version` come from the `Installed:` line of its Probe spec (`TestDoctor_RkDesktopJSONFields`).
+- `shell_init` is `true` exactly when `len(tool.ShellInit) > 0` (so `idea`/`fab-kit`/`gig`/`hexokit-desktop` are `false`, and `wired` is `false`/not meaningful for them; `shll` is also `false`). A delegated tool's object is probe-derived: `on_path`/`version_ok`/`version` come from the `Installed:` line of its Probe spec (`TestDoctor_RkDesktopJSONFields`).
 - Rendered via `json.NewEncoder(stdout)` with `SetIndent("", "  ")` — **indented (two-space) output with a trailing newline**. (The intake speculated a compact array; the implementation chose indented for readability — `json.Encoder` always appends the trailing newline.)
 - **No ANSI color regardless of TTY** — machine consumers must get clean JSON. The `--json` path never touches `colorEnabled`.
 - `--json` is gated by the **same checks** and the **same any-FAIL→exit-1 contract** as text; only the rendering differs. Diagnostics that text prints inline are carried in the `suggestion` field; nothing extraneous is written to stdout.
@@ -285,22 +286,22 @@ A render error (`--json` marshal failure) writes `shll doctor: <err>` to stderr 
 - **Installed but untrusted formula** (0854) → **WARN** with `suggestNotTrustedFmt` (`run 'shll install' (or 'brew trust --formula <formula>') …`), exit unaffected. Applies to any installed brew-managed roster tool (not just shell-init ones; delegated tools have no formula to check). A tap-level trust (`sahil87/tap` in the `taps` array) counts as trusting every formula → no WARN. (`TestDoctor_InstalledUntrustedWarns`, `TestDoctor_TapLevelTrustCounts`.)
 - **Trust state undeterminable** (0854) — brew absent or too old to ship `brew trust` → the trust sub-check is skipped silently; no trust WARN appears regardless of actual trust state, exit 0. (`TestDoctor_TrustUnavailableSkipsCheck`.)
 - **hexokit visible only under a legacy binary name** (`rk` or `run-kit`) → OK (not FAIL): `probeVersion` inherits the ErrNotFound-only legacy-name fallback from `probeToolVersion`, so `rk --version` (the command alias the hexokit formula installs) or `run-kit --version` (Homebrew's compat link) reporting a version keeps the row green. (`TestDoctor_MigratedHexokitLegacyBinaryOnPathNotFail`.)
-- **Delegated tool absent or probe unanswerable** (`rk desktop status` reports `Installed: not installed`; the `rk` prerequisite is missing from PATH; or the probe errors / exits non-zero — incl. the `rk desktop` macOS-only platform refusal) → **FAIL** with the delegated install hint (`run 'rk desktop install'`) — never a `brew install` suggestion (no formula) and never a trust WARN; exit 1 like any FAIL. (`TestDoctor_RkDesktopMissingFailsWithDelegatedHint`, `TestDoctor_RkDesktopNoTrustCheck`.)
-- **Delegated probe unreportable** (no `Installed:` line in the probe output, or a value that is neither a version nor the absent value — a broken app / a refused mid-check probe) → **FAIL** with `suggestDelegatedUnreportableFmt` (`'rk desktop status' reported no installed version — try reinstalling it`).
+- **Delegated tool absent or probe unanswerable** (`hexokit desktop status` reports `Installed: not installed`; the `rk` prerequisite is missing from PATH; or the probe errors / exits non-zero — incl. the `hexokit desktop` macOS-only platform refusal) → **FAIL** with the delegated install hint (`run 'hexokit desktop install'`) — never a `brew install` suggestion (no formula) and never a trust WARN; exit 1 like any FAIL. (`TestDoctor_RkDesktopMissingFailsWithDelegatedHint`, `TestDoctor_RkDesktopNoTrustCheck`.)
+- **Delegated probe unreportable** (no `Installed:` line in the probe output, or a value that is neither a version nor the absent value — a broken app / a refused mid-check probe) → **FAIL** with `suggestDelegatedUnreportableFmt` (`'hexokit desktop status' reported no installed version — try reinstalling it`).
 - **Binary FAIL dominates trust/wiring** → FAIL dominates; no trust or wiring WARN is shown. (`TestDoctor_BinaryFailDominatesTrust`.)
 
 ## Test seam
 
-`doctor_test.go` (test-alongside, per `code-quality.md`) drives `runDoctor` with `bytes.Buffer` writers, a fake `proc.Runner` (`doctorFake(states map[string]doctorVersionState)` — per-tool `--version` behavior, defaulting absent tools to `dvOK`), and a map-backed env (`rcEnv(rcDir)` resolves zsh and points `ZDOTDIR`/`HOME` at a `t.TempDir()` rc file, so the wiring check NEVER touches the real `~/.zshrc`). `writeWiredRC`/`writeUnwiredRC`/`writeCorruptRC` build the rc fixtures (wired uses `tNewBlockZsh`; corrupt writes an `openSentinel` with no matching close). **Trust (0854):** the fake also answers `brew trust --help` (the availability gate) and `brew trust --json=v1` (the trust set) with a configurable trusted-set, **defaulting to "all trusted"** so the existing all-OK goldens stay unchanged. **Delegated probe (t26g):** the fake also answers rk-desktop's `rk desktop status` probe (matched via `isRkDesktopProbe`, answered with `rkDesktopStatusResult`), keyed on `states["rk-desktop"]` and defaulting to installed like the `--version` branch.
+`doctor_test.go` (test-alongside, per `code-quality.md`) drives `runDoctor` with `bytes.Buffer` writers, a fake `proc.Runner` (`doctorFake(states map[string]doctorVersionState)` — per-tool `--version` behavior, defaulting absent tools to `dvOK`), and a map-backed env (`rcEnv(rcDir)` resolves zsh and points `ZDOTDIR`/`HOME` at a `t.TempDir()` rc file, so the wiring check NEVER touches the real `~/.zshrc`). `writeWiredRC`/`writeUnwiredRC`/`writeCorruptRC` build the rc fixtures (wired uses `tNewBlockZsh`; corrupt writes an `openSentinel` with no matching close). **Trust (0854):** the fake also answers `brew trust --help` (the availability gate) and `brew trust --json=v1` (the trust set) with a configurable trusted-set, **defaulting to "all trusted"** so the existing all-OK goldens stay unchanged. **Delegated probe (t26g):** the fake also answers hexokit-desktop's `hexokit desktop status` probe (matched via `isRkDesktopProbe`, answered with `rkDesktopStatusResult`), keyed on `states["hexokit-desktop"]` and defaulting to installed like the `--version` branch.
 
 - `TestDoctor_AllOKWired` — all tools installed + a wired rc → every line OK, no problem tail; shell-init tools show `wired`, others do not.
 - `TestDoctor_MissingBinaryFails` — `hop` missing → FAIL line, install suggestion (`shll install`), problem tail, exit `errSilent`.
 - `TestDoctor_UnreportableVersionFails` — `fab-kit` both `dvUnreportable` (proc error) and `dvEmpty` (empty normalize) → FAIL, reinstall suggestion (`fab-kit --version' failed`, `brew reinstall sahil87/tap/fab-kit`), exit `errSilent`.
-- `TestDoctor_UnwiredShellInitWarnsExitZero` — installed but unwired rc → `hexokit`/`wt`/`tu`/`hop` WARN, `idea`/`fab-kit`/`gig` OK (no wiring check), not-wired suggestion, exit 0.
-- `TestDoctor_CorruptBlockWarnsWithDistinctSuggestion` — rc file with an unclosed shll sentinel (`writeCorruptRC`) → `hexokit`/`wt`/`tu`/`hop` WARN with `suggestCorruptBlock` (NOT the plain `suggestNotWired`), exit 0.
+- `TestDoctor_UnwiredShellInitWarnsExitZero` — installed but unwired rc → `wt`/`tu`/`hop`/`hexokit` WARN, `idea`/`fab-kit`/`gig` OK (no wiring check), not-wired suggestion, exit 0.
+- `TestDoctor_CorruptBlockWarnsWithDistinctSuggestion` — rc file with an unclosed shll sentinel (`writeCorruptRC`) → `wt`/`tu`/`hop`/`hexokit` WARN with `suggestCorruptBlock` (NOT the plain `suggestNotWired`), exit 0.
 - `TestDoctor_MissingDominatesWiring` — `wt` missing AND unwired → FAIL (binary failure dominates the would-be wiring WARN).
-- `TestDoctor_UnresolvableShellDegradesToWarn` — `$SHELL=/bin/sh` → `hexokit`/`wt`/`tu`/`hop` WARN with the `$SHELL is` suggestion, binary checks still run, `idea` stays OK, exit 0.
-- `TestDoctor_JSONShapeAndExit` — `--json` with `hop` missing + `tu` unwired → valid JSON, no ANSI, trailing newline, `len == len(Roster)+1` (shll-first object + one per roster tool), `results[0].Tool == shllSelf.Name`, roster order preserved (offset by 1), per-tool field values per marker (`hop` FAIL/missing, `tu` WARN/onpath/version_ok/unwired with `version:"v1.2.3"`, `hexokit` `shell_init:true`/WARN/unwired, `idea` `shell_init:false`/OK), `hop` is FAIL → exit `errSilent` (same as text).
+- `TestDoctor_UnresolvableShellDegradesToWarn` — `$SHELL=/bin/sh` → `wt`/`tu`/`hop`/`hexokit` WARN with the `$SHELL is` suggestion, binary checks still run, `idea` stays OK, exit 0.
+- `TestDoctor_JSONShapeAndExit` — `--json` with `hop` missing + `tu` unwired → valid JSON, no ANSI, trailing newline, `len == len(Roster)+3` (shll-first object + one per suite tool), `results[0].Tool == shllSelf.Name`, toolkit order preserved (offset by 1), per-tool field values per marker (`hop` FAIL/missing, `tu` WARN/onpath/version_ok/unwired with `version:"v1.2.3"`, `hexokit` `shell_init:true`/WARN/unwired, `idea` `shell_init:false`/OK), `hop` is FAIL → exit `errSilent` (same as text).
 - `TestDoctor_JSONAllOKExitZero` — `--json` all-OK + wired rc → every status OK, wired shell-init tools report `wired:true`, exit 0.
 - `TestDoctor_RegisteredOnRoot` — `doctor` is registered on `newRootCmd()` and `rootLong` documents `shll doctor`.
 
@@ -322,10 +323,10 @@ shll-first row guards (bb7r):
 
 delegated-tool guards (t26g):
 
-- `TestDoctor_RkDesktopOK` — rk-desktop installed per its probe → OK row carrying the `Installed:`-line version, `shell_init:false`, no trust/wiring check.
-- `TestDoctor_RkDesktopMissingFailsWithDelegatedHint` — rk-desktop absent → FAIL with the delegated `rk desktop install` hint, never a `brew install` suggestion, exit `errSilent`.
-- `TestDoctor_RkDesktopNoTrustCheck` — trust available with nothing trusted → every installed brew tool WARNs, but rk-desktop stays OK (the trust sub-check does not apply to a formula-less tool).
-- `TestDoctor_RkDesktopJSONFields` — `--json` parity: the rk-desktop object reports OK, `on_path:true`, `version_ok:true`, `shell_init:false`, `wired:false`, and the probe-derived version.
+- `TestDoctor_RkDesktopOK` — hexokit-desktop installed per its probe → OK row carrying the `Installed:`-line version, `shell_init:false`, no trust/wiring check.
+- `TestDoctor_RkDesktopMissingFailsWithDelegatedHint` — hexokit-desktop absent → FAIL with the delegated `hexokit desktop install` hint, never a `brew install` suggestion, exit `errSilent`.
+- `TestDoctor_RkDesktopNoTrustCheck` — trust available with nothing trusted → every installed brew tool WARNs, but hexokit-desktop stays OK (the trust sub-check does not apply to a formula-less tool).
+- `TestDoctor_RkDesktopJSONFields` — `--json` parity: the hexokit-desktop object reports OK, `on_path:true`, `version_ok:true`, `shell_init:false`, `wired:false`, and the probe-derived version.
 
 legacy-name fallback guard:
 
@@ -337,8 +338,8 @@ legacy-name fallback guard:
 ## Design Decisions
 
 ### Probe-only evaluation for delegated (non-brew) tools
-**Decision**: A delegated roster tool (empty `Formula`; today rk-desktop) is composed by `evaluateDelegatedTool`, where the Tool's `Probe` spec is the only check — no `--version` PATH probe, no formula-trust sub-check, no wiring check.
-**Why**: there is no formula to trust and no shell-init to wire, and the artifact is a macOS app rather than a CLI — rk-desktop ships no `--version` surface, so the `Installed:` line of `rk desktop status` is the only honest installed/version fact. The brew-centric checks would WARN/FAIL on states that cannot exist for it.
+**Decision**: A delegated roster tool (empty `Formula`; today hexokit-desktop) is composed by `evaluateDelegatedTool`, where the Tool's `Probe` spec is the only check — no `--version` PATH probe, no formula-trust sub-check, no wiring check.
+**Why**: there is no formula to trust and no shell-init to wire, and the artifact is a macOS app rather than a CLI — hexokit-desktop ships no `--version` surface, so the `Installed:` line of `hexokit desktop status` is the only honest installed/version fact. The brew-centric checks would WARN/FAIL on states that cannot exist for it.
 **Rejected**: running the shared trust/wiring checks against a formula-less tool (a `trusts("")` lookup is meaningless, and there is no rc-file wiring to verify); probing `<name> --version` like a brew tool (no version subcommand exists to probe).
 *Introduced by*: `260820-t26g-roster-desktop-entry`
 
@@ -351,7 +352,7 @@ legacy-name fallback guard:
 ## Cross-references
 
 - Subprocess wrapper conventions and `proc.ErrNotFound` semantics: [internal/proc](/internal/proc.md). All probe subprocess work routes through `internal/proc` (Constitution I).
-- Shared version probe: [cli/version](/cli/version.md) — `doctor`'s `probeVersion` reuses `version.go`'s `proc.Run`/`versionTimeout`/`normalizeVersion`, so the two share the version-probe contract and cannot drift. For the delegated rk-desktop entry, `evaluateDelegatedTool` reuses `version.go`'s shared probe-line parser `parseProbeStatusLine` — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
+- Shared version probe: [cli/version](/cli/version.md) — `doctor`'s `probeVersion` reuses `version.go`'s `proc.Run`/`versionTimeout`/`normalizeVersion`, so the two share the version-probe contract and cannot drift. For the delegated hexokit-desktop entry, `evaluateDelegatedTool` reuses `version.go`'s shared probe-line parser `parseProbeStatusLine` — see [cli/version §the shared install probe](/cli/version.md#the-shared-install-probe).
 - Shared wiring detector: [cli/setup](/cli/setup.md#block-location-and-parsing) — `doctor` reuses `resolveShell`/`resolveRcFile`/`locateBlock`/`blockMatch.hasEval` strictly read-only (never the write paths). `doctor`'s `resolveWiringFact` composition is **also** reused (read-only, in place) by [cli/install §the post-install auto-run steps](/cli/install.md#the-post-install-auto-run-steps-and-the-next-steps-block) to gate its shell-setup auto-run (which, when unwired, drives the write path).
 - Shared trust-state primitives (0854): `brewTrustAvailable` + `brewTrustList` live in `brew.go` — see [cli/commands §brew.go helper inventory](/cli/commands.md#file-layout-srccmdshll). The trust-*mutating* sibling that establishes per-formula trust (so re-running it clears doctor's WARN): [cli/install §per-formula trust before install](/cli/install.md#per-formula-trust-before-install).
 - `doctor` registration, exit-code sentinels, and the roster. See [cli/commands](/cli/commands.md).

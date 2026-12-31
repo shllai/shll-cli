@@ -123,7 +123,7 @@ var standardsRoster = []standard{
 	},
 	{
 		Name:        "install-composition",
-		Description: "Direct GitHub Release suite install, managed `tmux >= 3.8`, headless `rk-desktop` skip, sibling probes (`shll install`), centralized docs on hexokit.com",
+		Description: "Direct GitHub Release suite install, managed `tmux >= 3.8`, headless `hexokit-desktop` skip, sibling probes (`shll install`), centralized docs on hexokit.com",
 		Scope:       "binary+repo",
 		SourcePath:  "docs/site/standards/install-composition.md",
 		EmbedName:   "install-composition.md",

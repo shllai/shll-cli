@@ -28,6 +28,9 @@ type Tool struct {
 	// Name is the binary name (also used as the brew formula leaf and as the
 	// label printed by `shll version`).
 	Name string
+	// Label is the name shll DISPLAYS when it differs from Name; Name stays the
+	// on-disk and release identity. Set only for managed tmux. Read via label().
+	Label string
 	// Formula is the fully-qualified Homebrew formula name passed to brew.
 	// EMPTY for a delegated (non-brew) tool — see the Install/Probe fields;
 	// every brew-centric helper MUST branch on brewManaged() before using it.
@@ -38,15 +41,15 @@ type Tool struct {
 	//
 	// Use the literal token `<shell>` to indicate where the user-supplied shell
 	// name (zsh, bash) should be substituted at composition time. Every current
-	// integrator (`hexokit`, `wt`, `tu`, `hop`) takes a shell argument; if a future tool
+	// integrator (`wt`, `tu`, `hop`, `hexokit`) takes a shell argument; if a future tool
 	// shipped a no-arg shell-init, its argv would simply omit the placeholder.
 	ShellInit []string
-	// Update is the argv of the tool's own update invocation (e.g. `{"rk",
+	// Update is the argv of the tool's own update invocation (e.g. `{"wt",
 	// "update"}`). `shll update` delegates to this rather than calling `brew
 	// upgrade <formula>` directly, so each tool's post-upgrade side effects
 	// (e.g. rk's daemon restart) are preserved (Constitution IV — Composition).
-	// For a delegated (non-brew) tool this IS the update path (e.g. rk-desktop's
-	// `{"rk", "desktop", "update"}`) — there is no brew fallback. An empty slice
+	// For a delegated (non-brew) tool this IS the update path (e.g. hexokit-desktop's
+	// `{"hexokit", "desktop", "update"}`) — there is no brew fallback. An empty slice
 	// on a BREW-MANAGED tool means the tool exposes no `update` subcommand —
 	// `shll update` falls back to `brew upgrade <formula>` for it. Every current
 	// roster tool ships an `update`, so all entries populate this field.
@@ -82,7 +85,7 @@ type Tool struct {
 	ProactiveHint string
 	// Repo is the github.com/shllai/<Repo> slug for the tool's source
 	// repository. It defaults to Name for most tools, but is NOT always equal to
-	// Name: shll lives in `shll-cli`, and rk-desktop ships in the `hexokit` repo
+	// Name: shll lives in `shll-cli`, and hexokit-desktop ships in the `hexokit` repo
 	// and has no repo of its own. The field stays explicit so `shll list` and
 	// release fetches never emit a dead link when binary name and repo slug diverge.
 	Repo string
@@ -102,11 +105,11 @@ type Tool struct {
 	// row up under LegacyNames. Empty for every tool except hexokit ({"rk", "run-kit"}).
 	LegacyNames []string
 	// Install is the argv of the tool's delegated install invocation (e.g.
-	// {"rk", "desktop", "install"}). Empty for brew-managed tools, whose install
+	// {"hexokit", "desktop", "install"}). Empty for brew-managed tools, whose install
 	// path is `brew install <Formula>`. A non-empty Install marks the NON-BREW
 	// (delegated) seam: such a tool carries NO Formula, is skipped by every
 	// brew-centric helper (trust, `brew list`, `brew upgrade`, `brew uninstall`),
-	// and MUST carry a Probe. Populated today only by rk-desktop; the seam is
+	// and MUST carry a Probe. Populated today only by hexokit-desktop; the seam is
 	// field-driven so a future non-brew tool needs only a roster entry.
 	Install []string
 	// Probe describes how to detect a delegated (non-brew) tool's installed
@@ -116,7 +119,7 @@ type Tool struct {
 	Probe *ToolProbe
 	// Tarball is the platform tarball filename pattern for direct GitHub Release
 	// downloads (e.g. "hexokit-{os}-{arch}.tar.gz" or "grid-{version}-{os}-{arch}.tar.gz").
-	// Empty for delegated tools such as rk-desktop.
+	// Empty for delegated tools such as hexokit-desktop.
 	Tarball string
 	// Binaries lists the executable filenames expected inside the extracted
 	// tarball root (e.g. {"fab", "fab-kit"}).
@@ -140,8 +143,8 @@ type Tool struct {
 //   - no matching line, a transport error, or a non-zero exit → not installed
 //     (callers distinguish the failure detail only when they need it).
 //
-// rk-desktop's probe is {"rk", "desktop", "status"} with LinePrefix
-// "Installed:" — run-kit's status output already distinguishes
+// hexokit-desktop's probe is {"hexokit", "desktop", "status"} with LinePrefix
+// "Installed:" — hexokit's status output already distinguishes
 // `Installed: not installed` from `Installed: v<X>`.
 type ToolProbe struct {
 	// Argv is the probe invocation (binary + args).
@@ -155,15 +158,15 @@ type ToolProbe struct {
 
 // brewManaged reports whether the tool has a legacy Homebrew formula (Formula
 // non-empty). Direct-only tools (such as grid and gmux) and delegated tools
-// (rk-desktop) carry no Formula.
+// (hexokit-desktop) carry no Formula.
 func (t Tool) brewManaged() bool { return t.Formula != "" }
 
 // delegated reports whether the tool delegates install/update/probe through a
-// sibling CLI (Probe non-nil — today rk-desktop via `rk desktop ...`).
+// sibling CLI (Probe non-nil — today hexokit-desktop via `hexokit desktop ...`).
 func (t Tool) delegated() bool { return t.Probe != nil }
 
 // directManaged reports whether the tool is installed and updated directly from
-// GitHub Releases (Tarball non-empty). Delegated tools (rk-desktop) return false.
+// GitHub Releases (Tarball non-empty). Delegated tools (hexokit-desktop) return false.
 func (t Tool) directManaged() bool { return t.Tarball != "" }
 
 // primaryBinary returns the tool's primary executable filename inside its
@@ -173,6 +176,23 @@ func (t Tool) primaryBinary() string {
 		return t.Binaries[0]
 	}
 	return t.Name
+}
+
+// label returns the name shll shows for the tool: Label when set, else Name.
+func (t Tool) label() string {
+	if t.Label != "" {
+		return t.Label
+	}
+	return t.Name
+}
+
+// toolLabel returns the display name for a canonical or release-spec tool name,
+// for callers that only hold the name (e.g. releases.Result.Name).
+func toolLabel(name string) string {
+	if name == tmuxTool.Name {
+		return tmuxTool.label()
+	}
+	return name
 }
 
 // probeNames returns all binary names for PATH probing and skill trigger
@@ -209,28 +229,25 @@ func (t Tool) releaseSpec() releases.ToolSpec {
 	}
 }
 
-// rkBinary is the HexoKit short CLI binary name — the argv[0] every rk-desktop
-// delegation (`rk desktop install/update/status`) runs through. Named per
-// code-quality.md (no magic strings); distinct from hexokitToolName
-// (agent_setup.go), which is the ROSTER display name used for name matching.
-const rkBinary = "rk"
+// hexokitDesktopToolName is the Roster name of the delegated desktop app entry.
+const hexokitDesktopToolName = "hexokit-desktop"
 
-// rkDesktopRefusalToken is the stable substring of hexokit's unsupported-platform
-// refusal (errDesktopMacOnly in hexokit's cmd/xk/desktop.go: "rk desktop is
-// macOS-only (the shell is packaged as a macOS .app)").
-// rkDesktopHeadlessLinuxToken is the stable substring of hexokit's headless Linux
-// refusal ("xk desktop requires a graphical display on Linux ...").
+// desktopMacOnlyRefusalToken is the stable substring of the unsupported-platform
+// refusal ("rk desktop is macOS-only ..."). Only OLDER HexoKit versions emit it;
+// it is kept so shll still skips cleanly against them.
+// desktopHeadlessLinuxRefusalToken is the stable substring of HexoKit's headless
+// Linux refusal ("xk desktop requires a graphical display on Linux ...").
 // shll matches either token to classify a refusal (skip-with-note) cleanly.
 const (
-	rkDesktopRefusalToken       = "rk desktop is macOS-only"
-	rkDesktopHeadlessLinuxToken = "requires a graphical display on Linux"
+	desktopMacOnlyRefusalToken       = "rk desktop is macOS-only"
+	desktopHeadlessLinuxRefusalToken = "requires a graphical display on Linux"
 )
 
-// isRkDesktopRefusal reports whether captured `rk desktop …` output (either
+// isDesktopRefusal reports whether captured `hexokit desktop …` output (either
 // stream) carries hexokit's platform or headless-Linux refusal.
-func isRkDesktopRefusal(out []byte) bool {
+func isDesktopRefusal(out []byte) bool {
 	s := string(out)
-	return strings.Contains(s, rkDesktopRefusalToken) || strings.Contains(s, rkDesktopHeadlessLinuxToken)
+	return strings.Contains(s, desktopMacOnlyRefusalToken) || strings.Contains(s, desktopHeadlessLinuxRefusalToken)
 }
 
 // githubOrgBase is the GitHub organization base URL for the HexoKit toolkit.
@@ -252,16 +269,25 @@ const shellPlaceholder = "<shell>"
 // only). Retire an entry when the alias is no longer worth carrying.
 var legacyAliases = map[string]string{"rk": "hexokit", "run-kit": "hexokit"}
 
+// retiredNames maps a former Roster name to its current one. Unlike
+// legacyAliases these resolve SILENTLY, and unlike Aliases/LegacyNames they are
+// not binary names, so they never reach probeNames, validTargets or the agent
+// skill description.
+var retiredNames = map[string]string{"rk-desktop": hexokitDesktopToolName}
+
 // resolveToolAlias maps a current non-legacy alias (Tool.Aliases, e.g. `xk`)
 // or a prior legacy alias (legacyAliases, e.g. `rk`, `run-kit`) to its
 // canonical Roster tool name. isLegacy is true only for legacyAliases hits, so
 // callers such as resolveTargets emit rename notices for legacy names while
-// resolving current aliases silently.
+// resolving current aliases and retiredNames silently.
 func resolveToolAlias(name string) (canonical string, isLegacy bool, ok bool) {
 	for _, t := range Roster {
 		if slices.Contains(t.Aliases, name) {
 			return t.Name, false, true
 		}
+	}
+	if c, found := retiredNames[name]; found && rosterHas(c) {
+		return c, false, true
 	}
 	if c, found := legacyAliases[name]; found && rosterHas(c) {
 		return c, true, true
@@ -295,38 +321,34 @@ func printAliasNotices(stdout io.Writer, aliased []string) {
 	}
 }
 
-// Roster is the hardcoded HexoKit toolkit list. Order matters: it is declared
-// IMPORTANCE-DESCENDING with dependency adjacency — the tools a user reaches for
-// first lead the list, and a tool sits immediately after the runtime it depends
-// on (rk-desktop directly after hexokit, whose `rk desktop …` subcommands it
-// delegates to). gig follows fab-kit: it is the agent CLI roster that both
-// hexokit and fab-kit consult to pick and start agents.
+// Roster is the hardcoded HexoKit toolkit list. Order matters: the small tools
+// lead, then grid, and HexoKit closes the list with its desktop app directly
+// after it (hexokit-desktop delegates to hexokit's `hexokit desktop …`
+// subcommands, so it MUST follow hexokit).
 //
-// Every roster-driven surface inherits this order from the single slice:
-// install/update walk order, uninstall's reverse walk, list/doctor/version row
-// order, and shell-init composition order — no surface hardcodes a second order.
-// (This replaces the earlier leaves-first dependency-edge ordering: brew
-// resolves formula dependencies correctly and idempotently regardless of walk
-// order, so the order is output coherence and meaning, not correctness.)
+// Every roster-driven surface inherits this order from the single slice, and
+// toolkitOrder derives the full order (with managed tmux, ManagedEngines and
+// GridProfiles) from it — no surface hardcodes a second order. uninstall walks
+// it in reverse. The order is output coherence, not correctness.
 //
-// rk-desktop is the roster's first DELEGATED (non-brew) entry: it carries no
-// Formula — install/update delegate to `rk desktop install`/`rk desktop update`
-// (Constitution III/IV — wrap, don't reinvent), and its installed-probe parses
-// the `Installed:` line of `rk desktop status`. Its dependency on hexokit is
-// expressed as a runtime probe + this roster adjacency only (install-composition
-// standard, Policy A — no formula edge). The exact order is enforced by
-// TestRosterOrder — a comment cannot fail CI, so the test guards against an
-// accidental reorder.
+// hexokit-desktop is the roster's first DELEGATED (non-brew) entry: it carries no
+// Formula — install/update delegate to `hexokit desktop install`/`hexokit desktop
+// update` (Constitution III/IV — wrap, don't reinvent), and its installed-probe
+// parses the `Installed:` line of `hexokit desktop status`. Its dependency on
+// hexokit is expressed as a runtime probe + this roster adjacency only
+// (install-composition standard, Policy A — no formula edge). The exact order is
+// enforced by TestRosterOrder — a comment cannot fail CI, so the test guards
+// against an accidental reorder.
 var Roster = []Tool{
-	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", Aliases: []string{"xk"}, LegacyNames: []string{"rk", "run-kit"}, Tarball: "hexokit-{os}-{arch}.tar.gz", Binaries: []string{"hexokit"}, Symlinks: []string{"hexokit", "xk", "rk", "run-kit"}, PostUpdate: []string{"hexokit", "update", "--post-swap"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `xk code exec` (`xk` short alias; `rk` stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively to display visuals in a browser, to proxy a local http port, to push a notification, to run VS Code commands with `xk code exec`, or to drive/screenshot the host GUI (`gui`). The user may view this session remotely via HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; same before publishing an artifact or hosted page. For a HexoKit tutorial, tour, or onboarding, read `shll skill hexokit tutorial`; for saving/handing over context, scheduling/reminders, or restoring sessions, read `shll skill hexokit` + `context`/`cron`/`restore`."},
-	{Name: "rk-desktop", Update: []string{rkBinary, "desktop", "update"}, Install: []string{rkBinary, "desktop", "install"}, Probe: &ToolProbe{Argv: []string{rkBinary, "desktop", "status"}, LinePrefix: "Installed:", AbsentValue: "not installed"}, Repo: "hexokit", Description: "HexoKit desktop viewer shell — companion app for macOS and graphical Linux, managed via `rk desktop install`/`rk desktop update`", SkillHint: "desktop viewer shell"},
-	{Name: releases.GridBinaryName, Update: []string{releases.GridBinaryName, "update"}, Repo: releases.GridRepo, Tarball: releases.GridTarballPattern, Binaries: []string{releases.GridBinaryName}, Symlinks: []string{releases.GridBinaryName}, PostUpdate: []string{releases.GridBinaryName, "update", postSwapFlag}, Description: "Grid — mixed-surface workspace dashboard on gmux (side-by-side with HexoKit)", SkillHint: "grid workspaces"},
 	{Name: "fab-kit", Formula: formulaPrefix + "fab-kit", Update: []string{"fab-kit", "update"}, Skill: []string{"fab", "skill"}, Repo: "fab-kit", Tarball: "brew-{os}-{arch}.tar.gz", Binaries: []string{"fab", "fab-kit"}, Symlinks: []string{"fab", "fab-kit"}, Description: "Spec-driven workspace & workflow toolkit (the `fab` CLI)", SkillHint: "spec-driven workflows"},
 	{Name: "gig", Formula: formulaPrefix + "gig", Update: []string{"gig", "update"}, Repo: "gig", Tarball: "gig-{os}-{arch}.tar.gz", Binaries: []string{"gig"}, Symlinks: []string{"gig"}, Description: "Agent CLI roster — which agent CLI, model and effort plays each role, and how to start it", SkillHint: "agent CLI roles and presets"},
 	{Name: "wt", Formula: formulaPrefix + "wt", ShellInit: []string{"wt", "shell-init", shellPlaceholder}, Update: []string{"wt", "update"}, Repo: "wt", Tarball: "wt-{os}-{arch}.tar.gz", Binaries: []string{"wt"}, Symlinks: []string{"wt"}, Description: "Git worktree management — create, list, open, delete worktrees", SkillHint: "git worktrees"},
 	{Name: "idea", Formula: formulaPrefix + "idea", Update: []string{"idea", "update"}, Repo: "idea", Tarball: "idea-{os}-{arch}.tar.gz", Binaries: []string{"idea"}, Symlinks: []string{"idea"}, Description: "Backlog idea management from the terminal", SkillHint: "backlog ideas"},
 	{Name: "tu", Formula: formulaPrefix + "tu", ShellInit: []string{"tu", "shell-init", shellPlaceholder}, Update: []string{"tu", "update"}, Repo: "tu", Tarball: "tu-go-{os}-{arch}.tar.gz", Binaries: []string{"tu"}, Symlinks: []string{"tu"}, Description: "Token-usage tracker for AI coding CLIs", SkillHint: "AI token-usage tracking"},
 	{Name: "hop", Formula: formulaPrefix + "hop", ShellInit: []string{"hop", "shell-init", shellPlaceholder}, Update: []string{"hop", "update"}, Repo: "hop", Tarball: "hop-{os}-{arch}.tar.gz", Binaries: []string{"hop"}, Symlinks: []string{"hop"}, Description: "Fast directory/project jumping across worktrees", SkillHint: "directory/project jumping"},
+	{Name: releases.GridBinaryName, Update: []string{releases.GridBinaryName, "update"}, Repo: releases.GridRepo, Tarball: releases.GridTarballPattern, Binaries: []string{releases.GridBinaryName}, Symlinks: []string{releases.GridBinaryName}, PostUpdate: []string{releases.GridBinaryName, "update", postSwapFlag}, Description: "Grid — mixed-surface workspace dashboard on gmux (side-by-side with HexoKit)", SkillHint: "grid workspaces"},
+	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", Aliases: []string{"xk"}, LegacyNames: []string{"rk", "run-kit"}, Tarball: "hexokit-{os}-{arch}.tar.gz", Binaries: []string{"hexokit"}, Symlinks: []string{"hexokit", "xk", "rk", "run-kit"}, PostUpdate: []string{"hexokit", "update", "--post-swap"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `xk code exec` (`xk` short alias; `rk` stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively to display visuals in a browser, to proxy a local http port, to push a notification, to run VS Code commands with `xk code exec`, or to drive/screenshot the host GUI (`gui`). The user may view this session remotely via HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; same before publishing an artifact or hosted page. For a HexoKit tutorial, tour, or onboarding, read `shll skill hexokit tutorial`; for saving/handing over context, scheduling/reminders, or restoring sessions, read `shll skill hexokit` + `context`/`cron`/`restore`."},
+	{Name: hexokitDesktopToolName, Update: []string{hexokitToolName, "desktop", "update"}, Install: []string{hexokitToolName, "desktop", "install"}, Probe: &ToolProbe{Argv: []string{hexokitToolName, "desktop", "status"}, LinePrefix: "Installed:", AbsentValue: "not installed"}, Repo: "hexokit", Description: "HexoKit desktop viewer shell — companion app for macOS and graphical Linux, managed via `hexokit desktop install`/`hexokit desktop update`", SkillHint: "desktop viewer shell"},
 }
 
 // gridToolName is the canonical Roster name for stable shllai/grid.
@@ -383,6 +405,69 @@ var (
 // descriptors (`gridd`, `grid-desktop`) outside the 9-tool Roster.
 var GridProfiles = []Tool{griddTool, gridDesktopTool}
 
+// tmuxDisplayName is what shll calls its managed shllai/tmux build, so it is not
+// mistaken for stock tmux. Display only: binary, paths, repo and manifest key
+// stay releases.TmuxBinaryName.
+const tmuxDisplayName = "hexokit-tmux"
+
+// tmuxTool describes shll-managed tmux. It is not a Roster entry, a managed
+// engine or a command target.
+var tmuxTool = Tool{
+	Name:    releases.TmuxBinaryName,
+	Label:   tmuxDisplayName,
+	Repo:    releases.TmuxRepo,
+	Tarball: releases.TmuxTarballPattern,
+}
+
+// toolkitOrder is the one order every command shows the toolkit in (shll itself
+// always comes first and is not included): the Roster, with managed tmux and
+// ManagedEngines directly before grid and GridProfiles directly after it.
+// Commands take their own subset via toolkitTools and never place these entries
+// themselves.
+func toolkitOrder() []Tool {
+	order := make([]Tool, 0, len(Roster)+len(ManagedEngines)+len(GridProfiles)+1)
+	for _, t := range Roster {
+		if t.Name != gridToolName {
+			order = append(order, t)
+			continue
+		}
+		order = append(order, tmuxTool)
+		order = append(order, ManagedEngines...)
+		order = append(order, t)
+		order = append(order, GridProfiles...)
+	}
+	return order
+}
+
+// toolkitTools returns the toolkitOrder entries keep accepts.
+func toolkitTools(keep func(Tool) bool) []Tool {
+	var out []Tool
+	for _, t := range toolkitOrder() {
+		if keep(t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// suiteTools is the whole-suite set in toolkit order: Roster, managed tmux and
+// ManagedEngines — everything but the opt-in Grid profiles.
+func suiteTools() []Tool {
+	return toolkitTools(func(t Tool) bool { return !gridProfileHas(t.Name) })
+}
+
+// targetTools is every tool a user can name as a target, in toolkit order:
+// Roster, ManagedEngines and GridProfiles. Managed tmux is not a target.
+func targetTools() []Tool {
+	return toolkitTools(func(t Tool) bool { return t.Name != tmuxTool.Name })
+}
+
+// toolkitRank is name's position in toolkitOrder, or -1 for shll itself, which
+// therefore sorts first.
+func toolkitRank(name string) int {
+	return slices.IndexFunc(toolkitOrder(), func(t Tool) bool { return t.Name == name })
+}
+
 // shllTargetToken is the literal positional argument that selects shll itself as
 // an upgrade target for `shll update <tool...>` (e.g. `shll update shll`). shll is
 // intentionally NOT in Roster (Roster is the sub-tool list per Constitution III),
@@ -406,7 +491,7 @@ const shllSelfDescription = "the manager for the HexoKit toolkit"
 // the toolkit as a family (`list`, `doctor`, `install`; `version`/`update`
 // already lead with shll via their own self-handling). Each such command PREPENDS
 // this descriptor, rendering shll FIRST, then the Roster
-// (`shll, hexokit, rk-desktop, fab-kit, gig, wt, idea, tu, hop`).
+// (`shll, fab-kit, gig, wt, idea, tu, hop, grid, hexokit, hexokit-desktop`).
 //
 // It reuses the Tool struct shape but is deliberately NOT a Roster entry: Roster
 // is the *managed sub-tool* list (Constitution III — Tool Roster Source of Truth),
@@ -447,7 +532,7 @@ func shllSelfVersion() string {
 // Valid targets are the Roster names, shllTargetToken, and the
 // legacyAliases keys (e.g. `run-kit` → `hexokit`), which resolve to their canonical
 // Roster tool. The args form a SET, not a sequence: selected Tools are returned in
-// Roster order regardless of the order they were supplied, and
+// toolkit order regardless of the order they were supplied, and
 // selfSelected reports whether shll itself was named (the caller processes it first,
 // before the roster loop). aliased lists the legacy alias tokens the caller passed
 // (in the order encountered) so the caller can print a one-line "note: run-kit is now
@@ -490,23 +575,9 @@ func resolveTargets(args []string) (selected []Tool, selfSelected bool, aliased 
 			plural(len(unknown)), quoteJoin(unknown), validTargets())
 	}
 
-	// Return the selected Tools in Roster order (followed by ManagedEngines,
-	// then GridProfiles) so the subset is always processed deterministically.
-	for _, t := range Roster {
-		if wanted[t.Name] {
-			selected = append(selected, t)
-		}
-	}
-	for _, t := range ManagedEngines {
-		if wanted[t.Name] {
-			selected = append(selected, t)
-		}
-	}
-	for _, t := range GridProfiles {
-		if wanted[t.Name] {
-			selected = append(selected, t)
-		}
-	}
+	// Return the selected Tools in toolkit order so the subset is always
+	// processed deterministically.
+	selected = toolkitTools(func(t Tool) bool { return wanted[t.Name] })
 	return selected, selfSelected, aliased, nil
 }
 
@@ -644,18 +715,11 @@ func rosterTool(name string) (Tool, bool) {
 }
 
 // validTargets returns the comma-separated list of valid target names for an error
-// message — the Roster names, prefixed with shll and suffixed with canonical
-// GridProfiles and ManagedEngines names. Derived from the live slices so it stays in sync.
+// message: shll, then every target tool in toolkit order. Derived from the live
+// slices so it stays in sync.
 func validTargets() string {
-	names := make([]string, 1, len(Roster)+len(GridProfiles)+len(ManagedEngines)+1)
-	names[0] = shllTargetToken
-	for _, t := range Roster {
-		names = append(names, t.Name)
-	}
-	for _, t := range GridProfiles {
-		names = append(names, t.Name)
-	}
-	for _, t := range ManagedEngines {
+	names := []string{shllTargetToken}
+	for _, t := range targetTools() {
 		names = append(names, t.Name)
 	}
 	return strings.Join(names, ", ")
