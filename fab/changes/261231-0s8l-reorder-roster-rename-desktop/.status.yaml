@@ -9,7 +9,7 @@ progress:
     apply: done
     review: done
     hydrate: done
-    ship: active
+    ship: done
     review-pr: pending
 plan:
     generated: true
@@ -33,14 +33,15 @@ stage_metrics:
     apply: {started_at: "2026-12-31T05:59:09Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T06:00:16Z", first_started_at: "2026-12-31T05:40:05Z", active_s: 906}
     review: {started_at: "2026-12-31T06:00:16Z", driver: fab-fff, iterations: 2, completed_at: "2026-12-31T06:01:08Z", first_started_at: "2026-12-31T05:54:04Z", active_s: 357}
     hydrate: {started_at: "2026-12-31T06:01:08Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T06:04:13Z", first_started_at: "2026-12-31T06:01:08Z", active_s: 185}
-    ship: {started_at: "2026-12-31T06:04:13Z", driver: fab-fff, iterations: 1, first_started_at: "2026-12-31T06:04:13Z"}
-prs: []
+    ship: {started_at: "2026-12-31T06:04:13Z", driver: fab-fff, iterations: 1, completed_at: "2026-12-31T06:05:42Z", first_started_at: "2026-12-31T06:04:13Z", active_s: 89}
+prs:
+    - https://github.com/shllai/shll-cli/pull/165
 change_type_source: explicit
 base_branch: main
 true_impact:
-    added: 1538
-    deleted: 711
-    net: 827
+    added: 1769
+    deleted: 895
+    net: 874
     excluding:
         added: 1014
         deleted: 670
@@ -49,9 +50,9 @@ true_impact:
         added: 508
         deleted: 230
         net: 278
-    computed_at: "2026-12-31T06:04:13Z"
-    computed_at_stage: hydrate
+    computed_at: "2026-12-31T06:05:42Z"
+    computed_at_stage: ship
 summary: One derived toolkit order across commands; rk-desktop renamed to hexokit-desktop with `hexokit desktop …`; managed tmux labelled hexokit-tmux while its identity stays tmux
 # base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
 # true_impact: lazily created on first stage-finish that computes it (no placeholder here).
-last_updated: 2026-12-31T06:04:13Z
+last_updated: 2026-12-31T06:05:42Z

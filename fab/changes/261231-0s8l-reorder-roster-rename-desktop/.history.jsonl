@@ -41,3 +41,4 @@
 {"action":"exit","driver":"fab-fff","duration_s":185,"event":"stage-transition","stage":"hydrate","state":"done","ts":"2026-12-31T06:04:13Z"}
 {"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"ship","ts":"2026-12-31T06:04:13Z"}
 {"action":"start","cli":"claude","effort":"medium","event":"dispatch","kind":"fresh","model":"sonnet","run":"c19217b7","rung":"native","stage":"ship","ts":"2026-12-31T06:04:24Z"}
+{"action":"exit","driver":"git-pr","duration_s":89,"event":"stage-transition","stage":"ship","state":"done","ts":"2026-12-31T06:05:42Z"}
