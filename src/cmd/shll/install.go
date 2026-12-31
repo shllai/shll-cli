@@ -21,7 +21,6 @@ const (
 	allGridInstalledMsg      = "All requested Grid components already installed."
 )
 
-const tmuxPreviewRepo = "shllai/" + releases.TmuxRepo
 const gmuxPreviewRepo = "shllai/" + releases.GmuxRepo
 
 const tmuxPreviewVersionPlaceholder = "<latest>"
@@ -33,8 +32,8 @@ func newInstallCmd() *cobra.Command {
 		Long: `Install every roster tool that isn't already installed, or install an
 independent Grid profile.
 
-With no arguments, shll install iterates the roster (` + "`hexokit`, `rk-desktop`, `grid`, `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`" + `),
-and installs custom ` + "`shllai/tmux`" + ` (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `) and managed ` + "`shllai/gmux`" + `
+With no arguments, shll install iterates the roster (` + "`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`" + `),
+and installs ` + "`hexokit-tmux`" + `, the custom ` + "`shllai/tmux`" + ` build (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `), and managed ` + "`shllai/gmux`" + `
 (` + "`libexec/gmux/<ver>/`" + ` + ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `) unconditionally
 (so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid's ` + "`gmux`" + ` engine are active even when stock system
 ` + "`tmux >= 3.8`" + `, ` + "`gmux`" + `, or ` + "`grid`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
@@ -47,7 +46,7 @@ Independent Grid profiles:
   shll install grid-desktop   packaged Grid desktop app (no local CLI, daemon, gmux, or tmux)
   shll install grid --all     full Grid workstation (grid + gridd + gmux + grid-desktop)
 
-rk-desktop delegates to ` + "`rk desktop install`" + ` and is skipped cleanly with a note on
+hexokit-desktop delegates to ` + "`hexokit desktop install`" + ` and is skipped cleanly with a note on
 unsupported platforms or headless Linux hosts (no DISPLAY / WAYLAND_DISPLAY).
 
 Tools that are already installed are skipped silently — the command is idempotent
@@ -151,10 +150,6 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 
 	fmt.Fprintln(stdout, shllSelfInstallNote)
 
-	tmuxSt := probeTmuxStatus(ctx, home)
-	needsTmux := !tmuxSt.Managed
-	gmuxSt := probeGmuxStatus(ctx, home)
-	needsGmux := !gmuxSt.Managed
 	griddRequired := releases.GriddLinkPresent(home)
 
 	var directMissing []Tool
@@ -162,36 +157,29 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	var skipNotes []string
 	hexokitMissing := false
 
-	for _, t := range Roster {
-		if t.directManaged() {
-			if t.Name == gridToolName {
-				gridSt := probeGridStatus(ctx, home)
-				if !gridSt.Managed || (griddRequired && !gridSt.GriddManaged) {
-					directMissing = append(directMissing, t)
+	for _, t := range suiteTools() {
+		if t.delegated() {
+			probe := delegatedInstallStateForHome(ctx, home, t)
+			switch probe.state {
+			case installAbsent:
+				delegatedMissing = append(delegatedMissing, t)
+			case installUnprobed:
+				if hexokitMissing {
+					// hexokit will be installed in the direct phase; re-probe after it lands.
+					delegatedMissing = append(delegatedMissing, t)
+				} else {
+					skipNotes = append(skipNotes, probe.note)
 				}
-				continue
-			}
-			if !isDirectToolInstalled(ctx, home, t) {
-				directMissing = append(directMissing, t)
-				if t.Name == hexokitToolName {
-					hexokitMissing = true
-				}
+			case installRefused:
+				skipNotes = append(skipNotes, probe.note)
 			}
 			continue
 		}
-		probe := delegatedInstallStateForHome(ctx, home, t)
-		switch probe.state {
-		case installAbsent:
-			delegatedMissing = append(delegatedMissing, t)
-		case installUnprobed:
-			if hexokitMissing {
-				// hexokit will be installed in the direct phase; re-probe after it lands.
-				delegatedMissing = append(delegatedMissing, t)
-			} else {
-				skipNotes = append(skipNotes, probe.note)
+		if needsDirectInstall(ctx, home, t, griddRequired) {
+			directMissing = append(directMissing, t)
+			if t.Name == hexokitToolName {
+				hexokitMissing = true
 			}
-		case installRefused:
-			skipNotes = append(skipNotes, probe.note)
 		}
 	}
 
@@ -199,14 +187,7 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 		fmt.Fprintln(stdout, note)
 	}
 
-	directCount := len(directMissing)
-	if needsTmux {
-		directCount++
-	}
-	if needsGmux {
-		directCount++
-	}
-	if directCount == 0 && len(delegatedMissing) == 0 {
+	if len(directMissing) == 0 && len(delegatedMissing) == 0 {
 		fmt.Fprintln(stdout, allInstalledMsg)
 		if !opts.dryRun {
 			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), opts.noShellSetup, opts.noAgentSetup)
@@ -215,7 +196,7 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	}
 
 	if opts.dryRun {
-		rows := installDirectPreviewRows(needsTmux, needsGmux, directMissing, delegatedMissing)
+		rows := installDirectPreviewRows(directMissing, delegatedMissing)
 		printInstallPreview(stdout, rows)
 		return nil
 	}
@@ -226,19 +207,9 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	progress := newProgressReporter(stderr, env)
 	defer progress.remove()
 
-	var reqs []releases.InstallRequest
-	if needsTmux {
-		reqs = append(reqs, releases.InstallRequest{Spec: releases.TmuxSpec()})
-	}
-	if needsGmux {
-		reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
-	}
+	reqs := make([]releases.InstallRequest, 0, len(directMissing))
 	for _, t := range directMissing {
-		spec := t.releaseSpec()
-		if t.Name == gridToolName {
-			spec = releases.GridAutoSpec(griddRequired)
-		}
-		reqs = append(reqs, releases.InstallRequest{Spec: spec})
+		reqs = append(reqs, releases.InstallRequest{Spec: installSpec(t, griddRequired)})
 	}
 
 	total := len(reqs) + len(delegatedMissing)
@@ -259,7 +230,7 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 		if pos > 1 {
 			fmt.Fprintln(stdout)
 		}
-		printToolHeader(stdout, t.Name, pos, total, color)
+		printToolHeader(stdout, t.label(), pos, total, color)
 		progress.set((pos - 1) * 100 / max(total, 1))
 		argv := resolveDelegatedArgv(home, t.Install)
 		code, runErr := runStreamedChild(ctx, stdout, stderr, argv...)
@@ -292,11 +263,51 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	return nil
 }
 
+// needsDirectInstall reports whether a directly downloaded suite tool is
+// missing. Managed tmux and gmux are required even when a system one exists.
+func needsDirectInstall(ctx context.Context, home string, t Tool, griddRequired bool) bool {
+	switch t.Name {
+	case tmuxTool.Name:
+		return !probeTmuxStatus(ctx, home).Managed
+	case gmuxToolName:
+		return !probeGmuxStatus(ctx, home).Managed
+	case gridToolName:
+		st := probeGridStatus(ctx, home)
+		return !st.Managed || (griddRequired && !st.GriddManaged)
+	default:
+		return t.directManaged() && !isDirectToolInstalled(ctx, home, t)
+	}
+}
+
+// installSpec is the release spec `shll install` downloads for a suite tool.
+func installSpec(t Tool, griddRequired bool) releases.ToolSpec {
+	switch t.Name {
+	case tmuxTool.Name:
+		return releases.TmuxSpec()
+	case gmuxToolName:
+		return releases.GmuxSpec()
+	case gridToolName:
+		return releases.GridAutoSpec(griddRequired)
+	default:
+		return t.releaseSpec()
+	}
+}
+
 func runGridProfileInstall(ctx context.Context, env func(string) string, home string, stdout, stderr io.Writer, opts installOptions, sel gridProfileSelection) error {
 	var reqs []releases.InstallRequest
 	var preview []previewRow
 	needLinkGridd := false
 	needDesktop := false
+
+	if sel.gridd {
+		if gmuxSt := probeGmuxStatus(ctx, home); !gmuxSt.Managed {
+			reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
+			preview = append(preview, previewRow{
+				label: releases.GmuxBinaryName,
+				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.GmuxTarballPattern, tmuxPreviewVersionPlaceholder), gmuxPreviewRepo),
+			})
+		}
+	}
 
 	requireGridd := sel.gridd || releases.GriddLinkPresent(home)
 	if sel.grid || sel.gridd {
@@ -333,16 +344,6 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 			preview = append(preview, previewRow{
 				label: gridToolName,
 				cmd:   fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(releases.GridTarballPattern, tmuxPreviewVersionPlaceholder), releases.GridRepo),
-			})
-		}
-	}
-
-	if sel.gridd {
-		if gmuxSt := probeGmuxStatus(ctx, home); !gmuxSt.Managed {
-			reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
-			preview = append(preview, previewRow{
-				label: releases.GmuxBinaryName,
-				cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.GmuxTarballPattern, tmuxPreviewVersionPlaceholder), gmuxPreviewRepo),
 			})
 		}
 	}
@@ -397,10 +398,22 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 	anyFailed := false
 	pos := 0
 
+	if len(reqs) > 0 {
+		batchOK, batchFail := runDirectInstallBatchOffset(ctx, home, reqs, pos, total, progress, stdout, stderr, color)
+		succeeded += batchOK
+		if batchFail {
+			anyFailed = true
+		}
+		pos += len(reqs)
+	}
+
 	if needLinkGridd {
 		pos++
+		if pos > 1 {
+			fmt.Fprintln(stdout)
+		}
 		printToolHeader(stdout, griddToolName, pos, total, color)
-		progress.set(0)
+		progress.set((pos - 1) * 100 / max(total, 1))
 		if err := releases.LinkGriddAtCurrent(home); err != nil {
 			anyFailed = true
 			fmt.Fprintf(stderr, "shll install: %s: %v\n", griddToolName, err)
@@ -411,15 +424,6 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 			fmt.Fprintf(stdout, "installed %s %s\n", griddToolName, ver)
 			progress.set(pos * 100 / max(total, 1))
 		}
-	}
-
-	if len(reqs) > 0 {
-		batchOK, batchFail := runDirectInstallBatchOffset(ctx, home, reqs, pos, total, progress, stdout, stderr, color)
-		succeeded += batchOK
-		if batchFail {
-			anyFailed = true
-		}
-		pos += len(reqs)
 	}
 
 	if needDesktop {
@@ -498,14 +502,15 @@ func runDirectInstallBatchOffset(ctx context.Context, home string, reqs []releas
 		if pos > 1 {
 			fmt.Fprintln(stdout)
 		}
-		printToolHeader(stdout, res.Name, pos, total, color)
+		name := toolLabel(res.Name)
+		printToolHeader(stdout, name, pos, total, color)
 		if res.Err != nil {
 			anyFailed = true
-			fmt.Fprintf(stderr, "shll install: %s: %v\n", res.Name, res.Err)
+			fmt.Fprintf(stderr, "shll install: %s: %v\n", name, res.Err)
 			continue
 		}
 		succeeded++
-		fmt.Fprintf(stdout, "installed %s %s\n", res.Name, res.Version)
+		fmt.Fprintf(stdout, "installed %s %s\n", name, res.Version)
 	}
 	return succeeded, anyFailed
 }
@@ -514,27 +519,15 @@ func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.Ins
 	return runDirectInstallBatchOffset(ctx, home, reqs, 0, total, progress, stdout, stderr, color)
 }
 
-func installDirectPreviewRows(needsTmux, needsGmux bool, directMissing, delegatedMissing []Tool) []previewRow {
+func installDirectPreviewRows(directMissing, delegatedMissing []Tool) []previewRow {
 	var rows []previewRow
-	if needsTmux {
-		rows = append(rows, previewRow{
-			label: releases.TmuxBinaryName,
-			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.TmuxTarballPattern, tmuxPreviewVersionPlaceholder), tmuxPreviewRepo),
-		})
-	}
-	if needsGmux {
-		rows = append(rows, previewRow{
-			label: releases.GmuxBinaryName,
-			cmd:   fmt.Sprintf("download %s (%s)", releases.PlatformVersionTarball(releases.GmuxTarballPattern, tmuxPreviewVersionPlaceholder), gmuxPreviewRepo),
-		})
-	}
 	for _, t := range directMissing {
 		cmd := "download " + releases.PlatformTarball(t.Tarball)
 		if strings.Contains(t.Tarball, "{version}") {
 			cmd = fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), t.Repo)
 		}
 		rows = append(rows, previewRow{
-			label: t.Name,
+			label: t.label(),
 			cmd:   cmd,
 		})
 	}
@@ -571,7 +564,7 @@ func delegatedInstallStateForHome(ctx context.Context, home string, t Tool) inst
 	}
 	if code != 0 {
 		detail := string(firstLine(stderr, stdout))
-		if isRkDesktopRefusal(stderr) || isRkDesktopRefusal(stdout) {
+		if isDesktopRefusal(stderr) || isDesktopRefusal(stdout) {
 			return installProbe{state: installRefused, note: fmt.Sprintf(delegatedSkipRefusalFmt, t.Name, detail)}
 		}
 		return installProbe{state: installUnprobed, note: fmt.Sprintf(delegatedSkipPrereqFmt, t.Name, detail)}

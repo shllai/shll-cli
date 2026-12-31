@@ -60,25 +60,25 @@ The recipe writes `.demo/<name>-after.md` and, when produced, `.demo/<name>-befo
 | `shll install` | Install or repair the whole suite by installing missing roster tools, then run shell and agent setup |
 | `shll uninstall` | Remove the installed Homebrew-managed roster and brew-managed shll in one brew call |
 | `shll update` | Refresh brew metadata once, self-upgrade brew-managed shll after recording trust, install missing roster tools, and delegate upgrades for previously installed tools. Tool names can scope the run |
-| `shll shell-init <shell>` | Concatenate the shell-init output of all shll tools that expose one (today: `hexokit shell-init`, `wt shell-init`, `tu shell-init`, `hop shell-init`) |
+| `shll shell-init <shell>` | Concatenate the shell-init output of all shll tools that expose one (today: `wt shell-init`, `tu shell-init`, `hop shell-init`, `hexokit shell-init`) |
 | `shll version` | Print versions of `shll` itself and every installed shll tool |
 
 ## Tool roster (hardcoded, see Constitution III)
 
 | Tool | Brew formula | Has `update`? | Has `shell-init`/`shell-setup`? |
 |------|--------------|---------------|---------------------------------|
-| `hexokit` (`rk`) | `sahil87/tap/hexokit` | yes | yes (`shell-init`) |
-| `rk-desktop` | — | `rk desktop update` | no |
 | `fab-kit` | `sahil87/tap/fab-kit` | yes | no |
 | `gig` | `sahil87/tap/gig` | yes | no |
 | `wt` | `sahil87/tap/wt` | yes | yes (`shell-init`) |
 | `idea` | `sahil87/tap/idea` | yes | no |
 | `tu` | `sahil87/tap/tu` | yes | yes (`shell-init`) |
 | `hop` | `sahil87/tap/hop` | yes | yes (`shell-init`) |
+| `hexokit` (`rk`) | `sahil87/tap/hexokit` | yes | yes (`shell-init`) |
+| `hexokit-desktop` | — | `hexokit desktop update` | no |
 
-The shll formula is the suite bundle in the second release of the dependency rollout. A tool formula must never depend on `sahil87/tap/shll`: HexoKit calls shll at runtime, and shll's suite dependency on HexoKit would make that formula edge cyclic. `rk-desktop` is managed through `rk desktop install` and `rk desktop update`.
+The shll formula is the suite bundle in the second release of the dependency rollout. A tool formula must never depend on `sahil87/tap/shll`: HexoKit calls shll at runtime, and shll's suite dependency on HexoKit would make that formula edge cyclic. `hexokit-desktop` is managed through `hexokit desktop install` and `hexokit desktop update`.
 
-`shll update` snapshots selected tools before the run and rechecks missing tools after the shll self-upgrade. It shares roster classification, formula trust, and install operations with `shll install`. Brew-managed tools are installed first. A missing rk-desktop can be installed through `rk desktop install` when its platform and prerequisite checks pass.
+`shll update` snapshots selected tools before the run and rechecks missing tools after the shll self-upgrade. It shares roster classification, formula trust, and install operations with `shll install`. Brew-managed tools are installed first. A missing hexokit-desktop can be installed through `hexokit desktop install` when its platform and prerequisite checks pass.
 
 Every brew-managed roster tool exposes an `update` subcommand. For each tool that was present at the start, shll **delegates to the tool's own `update`** and appends `--skip-brew-update` when the tool advertises it. This preserves the tool's post-upgrade steps, such as HexoKit's daemon restart. A brew-managed tool with no `update` subcommand falls back to `brew upgrade`. Per-tool update commands also work standalone.
 
@@ -89,7 +89,7 @@ Every brew-managed roster tool exposes an `update` subcommand. For each tool tha
 - `brew trust --help`, `brew trust --json=v1`, and `brew trust --formula <formula>` (capability, current trust state, and per-formula trust during update or install)
 - `brew upgrade sahil87/tap/<formula>` (shll self-upgrade, and the fallback for a tool with no `update` subcommand)
 - `brew install sahil87/tap/<formula>` (each missing brew-managed roster tool during update or install)
-- `rk desktop status`, `rk desktop install`, and `rk desktop update` (delegated probe, install, and upgrade)
+- `hexokit desktop status`, `hexokit desktop install`, and `hexokit desktop update` (delegated probe, install, and upgrade)
 - `brew uninstall <formula…>` (the installed suite in one call)
 - `brew list --formula --versions sahil87/tap/<formula>` (or `command -v <tool>` for presence check)
 - `<tool> update --help` (capability probe — checks for the `--skip-brew-update` substring)

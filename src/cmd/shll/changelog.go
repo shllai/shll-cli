@@ -73,7 +73,7 @@ fetch fails the entry degrades to a compare URL and the command still exits 0.`,
 // It parses the positional specs (tool[@old..new]), validates tool names via the
 // shared resolveTargets, resolves no-range specs to installed → latest (a brew
 // captured read + a GitHub latest-tag fetch), then fetches every tool's range
-// concurrently and renders each in roster order (shll first when named). Fetch
+// concurrently and renders each in toolkit order (shll first when named). Fetch
 // failures degrade to a compare-URL line and NEVER change the exit code
 // (Constitution V). An unknown tool name, or a named-but-not-installed tool in a
 // no-range form, is a hard error (errSilent).
@@ -153,27 +153,26 @@ func runChangelog(ctx context.Context, stdout, stderr io.Writer, args []string) 
 
 // defaultChangelogSpecs returns the no-range spec set for a bare-command run:
 // shll itself FIRST (symmetry with bare `shll update`), then one spec per roster
-// tool. Uninstalled tools are filtered out later during resolution (a bare run
-// gracefully skips them — only an explicitly named no-range tool errors when
-// missing).
+// tool and managed engine in toolkit order. Uninstalled tools are filtered out
+// later during resolution (a bare run gracefully skips them — only an explicitly
+// named no-range tool errors when missing).
 func defaultChangelogSpecs() []changelogSpec {
-	specs := make([]changelogSpec, 0, len(Roster)+len(ManagedEngines)+1)
-	specs = append(specs, changelogSpec{name: shllTargetToken, self: true})
-	for _, t := range Roster {
-		specs = append(specs, changelogSpec{name: t.Name, tool: t})
-	}
-	for _, t := range ManagedEngines {
-		specs = append(specs, changelogSpec{name: t.Name, tool: t})
+	specs := []changelogSpec{{name: shllTargetToken, self: true}}
+	// The bare sweep leaves the Grid profiles out; they are opt-in.
+	for _, t := range targetTools() {
+		if !gridProfileHas(t.Name) {
+			specs = append(specs, changelogSpec{name: t.Name, tool: t})
+		}
 	}
 	return specs
 }
 
 // parseChangelogSpecs parses the positional args into changelogSpecs, validating
-// tool names against the roster (plus shll and managed engines) via the shared
-// resolveTargets. It returns specs in roster order (shll first when named,
-// followed by Roster then ManagedEngines), deduped by tool name (last spec wins
-// for a repeated name). An unknown name yields an error naming all unknowns and
-// the valid targets, matching `update`'s diagnostic.
+// tool names against the roster (plus shll, managed engines and Grid profiles)
+// via the shared resolveTargets. It returns specs in toolkit order (shll first
+// when named), deduped by tool name (last spec wins for a repeated name). An unknown
+// name yields an error naming all unknowns and the valid targets, matching `update`'s
+// diagnostic.
 func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 	if len(args) == 0 {
 		return nil, nil
@@ -209,25 +208,13 @@ func parseChangelogSpecs(args []string) ([]changelogSpec, error) {
 		return nil, err
 	}
 
-	// Emit in deterministic order: shll first when named, then Roster, then ManagedEngines.
+	// Emit in deterministic order: shll first when named, then toolkit order.
 	out := make([]changelogSpec, 0, len(byName))
 	if s, ok := byName[shllTargetToken]; ok {
 		s.self = true
 		out = append(out, s)
 	}
-	for _, t := range Roster {
-		if s, ok := byName[t.Name]; ok {
-			s.tool = t
-			out = append(out, s)
-		}
-	}
-	for _, t := range ManagedEngines {
-		if s, ok := byName[t.Name]; ok {
-			s.tool = t
-			out = append(out, s)
-		}
-	}
-	for _, t := range GridProfiles {
+	for _, t := range targetTools() {
 		if s, ok := byName[t.Name]; ok {
 			s.tool = t
 			out = append(out, s)
@@ -264,7 +251,7 @@ const (
 )
 
 // resolvedChangelog is one spec's resolution outcome, indexed to preserve spec
-// (roster) order. Exactly one render signal applies:
+// (toolkit) order. Exactly one render signal applies:
 //   - skip: a bare-sweep uninstalled tool → dropped silently.
 //   - missing: an explicitly-named no-range tool not installed → the caller errors.
 //   - note != noteNone: render the color-aware notice built from note (+ version).
@@ -279,7 +266,7 @@ type resolvedChangelog struct {
 }
 
 // resolveChangelog resolves every spec CONCURRENTLY (one goroutine per spec,
-// results indexed by position so spec/roster order is preserved) into a
+// results indexed by position so spec order is preserved) into a
 // resolvedChangelog. Each explicit-range spec fetches its range once via
 // FetchRange; each no-range spec probes brew for the installed anchor, then — when
 // installed — fetches the repo's releases ONCE (LatestTag) and filters the
@@ -352,7 +339,7 @@ func resolveOneSpec(ctx context.Context, home string, s changelogSpec, bare bool
 }
 
 // repoForSpec returns the GitHub repo slug for a spec (shll-self → shll-cli;
-// roster/engine tool → its explicit Repo, e.g. rk-desktop → hexokit, grid → grid, gmux → gmux).
+// roster/engine tool → its explicit Repo, e.g. hexokit-desktop → hexokit, grid → grid, gmux → gmux).
 func repoForSpec(s changelogSpec) string {
 	if s.self {
 		return shllSelf.Repo

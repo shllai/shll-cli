@@ -74,7 +74,7 @@ func invocationsContain(calls []proc.Request, name string, args ...string) bool 
 }
 
 func isRkDesktopProbe(req proc.Request) bool {
-	return filepath.Base(req.Name) == rkBinary && len(req.Args) == 2 && req.Args[0] == "desktop" && req.Args[1] == "status"
+	return filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "desktop" && req.Args[1] == "status"
 }
 
 func rkDesktopStatusResult(installed bool) proc.Result {
@@ -155,7 +155,7 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
 			return proc.Result{Stdout: []byte("  --post-swap  run post-swap hooks\n")}
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 			return rkDesktopStatusResult(true)
 		}
 		if len(req.Args) == 1 && req.Args[0] == "--version" {
@@ -197,10 +197,10 @@ func TestUpdate_DirectWholeRosterBrewFreeAndSkipUpToDate(t *testing.T) {
 	if !invocationsContain(f.recordedCalls(), hkBin, "update", "--post-swap") {
 		t.Errorf("expected `%s update --post-swap`, calls: %+v", hkBin, f.recordedCalls())
 	}
-	// rk-desktop update ran.
-	rkBin := filepath.Join(releases.BinDir(home), "rk")
-	if !invocationsContain(f.recordedCalls(), rkBin, "desktop", "update") {
-		t.Errorf("expected `%s desktop update`", rkBin)
+	// hexokit-desktop update ran.
+	desktopCLI := filepath.Join(releases.BinDir(home), hexokitToolName)
+	if !invocationsContain(f.recordedCalls(), desktopCLI, "desktop", "update") {
+		t.Errorf("expected `%s desktop update`", desktopCLI)
 	}
 	// Digest included hop 0.1.0 -> 0.2.0.
 	if !strings.Contains(stdout.String(), "What changed:") || !strings.Contains(stdout.String(), "hop 0.1.0 -> 0.2.0") {
@@ -240,11 +240,11 @@ func TestUpdate_SubsetAndAliasOrder(t *testing.T) {
 	if !strings.Contains(out, "note: rk is now hexokit") {
 		t.Errorf("missing alias notice: %q", out)
 	}
-	// Order: shll (self) -> hexokit -> wt.
+	// Order: shll (self) -> wt -> hexokit.
 	shllIdx := strings.Index(out, shllSelfLabel)
-	hkIdx := strings.Index(out, "[2/3] hexokit")
-	wtIdx := strings.Index(out, "[3/3] wt")
-	if shllIdx < 0 || hkIdx < 0 || wtIdx < 0 || !(shllIdx < hkIdx && hkIdx < wtIdx) {
+	hkIdx := strings.Index(out, "[3/3] hexokit")
+	wtIdx := strings.Index(out, "[2/3] wt")
+	if shllIdx < 0 || hkIdx < 0 || wtIdx < 0 || !(shllIdx < wtIdx && wtIdx < hkIdx) {
 		t.Errorf("unexpected order in stdout:\n%s", out)
 	}
 	// Older hexokit without --post-swap falls back to daemon restart --if-running.
@@ -462,15 +462,15 @@ func TestUpdate_RkDesktopHeadlessRefusalAndDelegation(t *testing.T) {
 	installFakeRunner(t, f)
 
 	var stdout, stderr bytes.Buffer
-	if err := runUpdate(context.Background(), installWiredEnv(t), &stdout, &stderr, false, []string{"rk-desktop"}); err != nil {
-		t.Fatalf("runUpdate rk-desktop headless err = %v", err)
+	if err := runUpdate(context.Background(), installWiredEnv(t), &stdout, &stderr, false, []string{"hexokit-desktop"}); err != nil {
+		t.Fatalf("runUpdate hexokit-desktop headless err = %v", err)
 	}
-	if !strings.Contains(stdout.String(), rkDesktopHeadlessLinuxToken) {
+	if !strings.Contains(stdout.String(), desktopHeadlessLinuxRefusalToken) {
 		t.Errorf("stdout missing headless refusal skip note:\n%s", stdout.String())
 	}
-	if invocationsContain(f.recordedCalls(), rkBinary, "desktop", "install") ||
-		invocationsContain(f.recordedCalls(), rkBinary, "desktop", "update") {
-		t.Fatal("must not install/update rk-desktop when refused")
+	if invocationsContain(f.recordedCalls(), hexokitToolName, "desktop", "install") ||
+		invocationsContain(f.recordedCalls(), hexokitToolName, "desktop", "update") {
+		t.Fatal("must not install/update hexokit-desktop when refused")
 	}
 }
 
@@ -1054,7 +1054,7 @@ func TestUpdate_ManagedTmuxUnconditionalOverSystem38(t *testing.T) {
 		if isRkDesktopProbe(req) {
 			return rkDesktopStatusResult(true)
 		}
-		if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+		if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
 			return proc.Result{}
 		}
 		return proc.Result{Err: proc.ErrNotFound}
@@ -1068,8 +1068,8 @@ func TestUpdate_ManagedTmuxUnconditionalOverSystem38(t *testing.T) {
 	if ver, ok := releases.InstalledVersion(home, "tmux", "tmux"); !ok || ver != "3.8a-hk1" {
 		t.Fatalf("tmux InstalledVersion = (%q, %v), want 3.8a-hk1", ver, ok)
 	}
-	if !strings.Contains(stdout.String(), "installed tmux 3.8a-hk1") {
-		t.Errorf("expected 'installed tmux 3.8a-hk1' in stdout:\n%s", stdout.String())
+	if !strings.Contains(stdout.String(), "installed hexokit-tmux 3.8a-hk1") {
+		t.Errorf("expected 'installed hexokit-tmux 3.8a-hk1' in stdout:\n%s", stdout.String())
 	}
 }
 
@@ -1101,7 +1101,7 @@ func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
 			latestVer:     "3.8a-hk1",
 			wantAfterVer:  "3.8a-hk1",
 			wantSwapped:   true,
-			wantActionMsg: "updated tmux 3.8a-hk1",
+			wantActionMsg: "updated hexokit-tmux 3.8a-hk1",
 		},
 		{
 			name:          "upgrades 3.8a-hk1 to 3.8a-hk2 and prunes old",
@@ -1109,7 +1109,7 @@ func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
 			latestVer:     "3.8a-hk2",
 			wantAfterVer:  "3.8a-hk2",
 			wantSwapped:   true,
-			wantActionMsg: "updated tmux 3.8a-hk2",
+			wantActionMsg: "updated hexokit-tmux 3.8a-hk2",
 		},
 		{
 			name:         "skips swap when already at latest 3.8a-hk1",
@@ -1154,7 +1154,7 @@ func TestUpdate_ManagedTmuxUpgradesAndSkipsWhenLatest(t *testing.T) {
 				if isRkDesktopProbe(req) {
 					return rkDesktopStatusResult(true)
 				}
-				if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
+				if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "update" {
 					return proc.Result{}
 				}
 				return proc.Result{Err: proc.ErrNotFound}
@@ -1252,7 +1252,7 @@ func TestUpdate_BrewWithoutTapSkipsLegacyProbes(t *testing.T) {
 				if filepath.Base(req.Name) == releases.GridBinaryName && len(req.Args) == 1 && req.Args[0] == "--version" {
 					return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
 				}
-				if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+				if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 					return proc.Result{ExitCode: 1, Stderr: []byte("Error: xk desktop requires a graphical display on Linux\n")}
 				}
 				return proc.Result{Err: proc.ErrNotFound}
@@ -1641,7 +1641,7 @@ func TestUpdate_ConditionalAgentSkillRefresh(t *testing.T) {
 			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) == 2 && req.Args[0] == "update" && req.Args[1] == "--help" {
 				return proc.Result{Stdout: []byte("  --post-swap\n")}
 			}
-			if filepath.Base(req.Name) == rkBinary && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" && req.Args[1] == "status" {
 				return proc.Result{ExitCode: 1, Stderr: []byte("Error: xk desktop requires a graphical display on Linux\n")}
 			}
 			return proc.Result{}

@@ -72,11 +72,11 @@ func doctorFakeTrust(states map[string]doctorVersionState, ts trustState) *fakeR
 				return proc.Result{Stdout: []byte(req.Name + " v1.2.3\n")}
 			}
 		}
-		// rk-desktop's delegated probe (`rk desktop status`): the states map keys
-		// on the tool NAME ("rk-desktop"), defaulting to installed like the
+		// hexokit-desktop's delegated probe (`hexokit desktop status`): the states map keys
+		// on the tool NAME ("hexokit-desktop"), defaulting to installed like the
 		// --version branch.
 		if isRkDesktopProbe(req) {
-			switch states["rk-desktop"] {
+			switch states["hexokit-desktop"] {
 			case dvMissing:
 				return rkDesktopStatusResult(false)
 			case dvUnreportable:
@@ -457,9 +457,11 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 	if results[0].Tool != shllSelf.Name {
 		t.Errorf("JSON[0].tool = %q, want %q (shll-first)", results[0].Tool, shllSelf.Name)
 	}
-	for i, tool := range Roster {
-		if results[i+1].Tool != tool.Name {
-			t.Errorf("JSON[%d].tool = %q, want %q (roster order)", i+1, results[i+1].Tool, tool.Name)
+	// The fake's tmux is a system one, so its row keeps the plain name.
+	wantOrder := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "tmux", "gmux", "grid", "hexokit", "hexokit-desktop"}
+	for i, name := range wantOrder {
+		if results[i+1].Tool != name {
+			t.Errorf("JSON[%d].tool = %q, want %q (toolkit order)", i+1, results[i+1].Tool, name)
 		}
 	}
 	by := resultByTool(results)
@@ -966,10 +968,10 @@ func TestDoctor_AbsentAgentSkillOK(t *testing.T) {
 	}
 }
 
-// --- rk-desktop delegated evaluation (change t26g) ---------------------------
+// --- hexokit-desktop delegated evaluation (change t26g) ---------------------------
 
 func TestDoctor_RkDesktopOK(t *testing.T) {
-	// rk-desktop installed per its probe → OK row, no trust/wiring check
+	// hexokit-desktop installed per its probe → OK row, no trust/wiring check
 	// (shell_init:false), version from the Installed: line.
 	installFakeRunner(t, doctorFake(nil))
 	dir := writeWiredRC(t)
@@ -979,38 +981,38 @@ func TestDoctor_RkDesktopOK(t *testing.T) {
 		t.Fatalf("runDoctor err = %v, want nil", err)
 	}
 	out := stdout.String()
-	if !lineHas(out, "rk-desktop", markerOK) {
-		t.Errorf("rk-desktop line not OK:\n%s", out)
+	if !lineHas(out, "hexokit-desktop", markerOK) {
+		t.Errorf("hexokit-desktop line not OK:\n%s", out)
 	}
 }
 
 func TestDoctor_RkDesktopMissingFailsWithDelegatedHint(t *testing.T) {
-	// rk-desktop absent → FAIL with the DELEGATED install hint (`rk desktop
+	// hexokit-desktop absent → FAIL with the DELEGATED install hint (`hexokit desktop
 	// install`), never a `brew install` suggestion (no formula), and never a
 	// trust WARN.
-	installFakeRunner(t, doctorFake(map[string]doctorVersionState{"rk-desktop": dvMissing}))
+	installFakeRunner(t, doctorFake(map[string]doctorVersionState{"hexokit-desktop": dvMissing}))
 	dir := writeWiredRC(t)
 
 	var stdout, stderr bytes.Buffer
 	err := runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
 	if !errors.Is(err, errSilent) {
-		t.Fatalf("err = %v, want errSilent (rk-desktop FAIL)", err)
+		t.Fatalf("err = %v, want errSilent (hexokit-desktop FAIL)", err)
 	}
 	out := stdout.String()
-	if !lineHas(out, "rk-desktop", markerFail) {
-		t.Errorf("rk-desktop line not FAIL:\n%s", out)
+	if !lineHas(out, "hexokit-desktop", markerFail) {
+		t.Errorf("hexokit-desktop line not FAIL:\n%s", out)
 	}
-	if !strings.Contains(out, "rk desktop install") {
-		t.Errorf("missing the delegated install hint for rk-desktop:\n%s", out)
+	if !strings.Contains(out, "hexokit desktop install") {
+		t.Errorf("missing the delegated install hint for hexokit-desktop:\n%s", out)
 	}
-	if strings.Contains(out, "brew install") && lineHas(out, "rk-desktop", "brew install") {
-		t.Errorf("rk-desktop must never carry a brew install suggestion:\n%s", out)
+	if strings.Contains(out, "brew install") && lineHas(out, "hexokit-desktop", "brew install") {
+		t.Errorf("hexokit-desktop must never carry a brew install suggestion:\n%s", out)
 	}
 }
 
 func TestDoctor_RkDesktopNoTrustCheck(t *testing.T) {
 	// Trust available, NOTHING trusted → every installed brew tool WARNs, but the
-	// delegated rk-desktop (no formula) stays OK — the trust sub-check must not
+	// delegated hexokit-desktop (no formula) stays OK — the trust sub-check must not
 	// apply to it.
 	installFakeRunner(t, doctorFakeTrust(nil, trustState{available: true}))
 	dir := writeWiredRC(t)
@@ -1018,16 +1020,16 @@ func TestDoctor_RkDesktopNoTrustCheck(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	_ = runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
 	out := stdout.String()
-	if !lineHas(out, "rk-desktop", markerOK) {
-		t.Errorf("rk-desktop must stay OK when untrusted (no formula):\n%s", out)
+	if !lineHas(out, "hexokit-desktop", markerOK) {
+		t.Errorf("hexokit-desktop must stay OK when untrusted (no formula):\n%s", out)
 	}
-	if lineHas(out, "rk-desktop", markerWarn) {
-		t.Errorf("rk-desktop must never WARN on trust:\n%s", out)
+	if lineHas(out, "hexokit-desktop", markerWarn) {
+		t.Errorf("hexokit-desktop must never WARN on trust:\n%s", out)
 	}
 }
 
 func TestDoctor_RkDesktopJSONFields(t *testing.T) {
-	// --json: rk-desktop's object reports shell_init:false, wired:false, and its
+	// --json: hexokit-desktop's object reports shell_init:false, wired:false, and its
 	// probe-derived version.
 	installFakeRunner(t, doctorFake(nil))
 	dir := writeWiredRC(t)
@@ -1040,15 +1042,15 @@ func TestDoctor_RkDesktopJSONFields(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 		t.Fatalf("invalid JSON: %v\n%s", err, stdout.String())
 	}
-	r, ok := resultByTool(results)["rk-desktop"]
+	r, ok := resultByTool(results)["hexokit-desktop"]
 	if !ok {
-		t.Fatalf("no rk-desktop object in:\n%s", stdout.String())
+		t.Fatalf("no hexokit-desktop object in:\n%s", stdout.String())
 	}
 	if r.Status != markerOK || r.ShellInit || r.Wired || !r.OnPath || !r.VersionOK {
-		t.Errorf("rk-desktop object = %+v, want OK/shell_init:false/wired:false/on_path/version_ok", r)
+		t.Errorf("hexokit-desktop object = %+v, want OK/shell_init:false/wired:false/on_path/version_ok", r)
 	}
 	if r.Version == "" {
-		t.Errorf("rk-desktop object carries no version: %+v", r)
+		t.Errorf("hexokit-desktop object carries no version: %+v", r)
 	}
 }
 
@@ -1130,7 +1132,7 @@ func TestDoctor_TmuxRow_SystemManagedAndBelowFloor(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		tm := resultByTool(results)["tmux"]
+		tm := resultByTool(results)[tmuxDisplayName]
 		wantFeatures := []string{"option-notify", "no-target", "no-pty"}
 		if tm.Status != markerOK || tm.Version != "3.8a-hk1" || tm.Source != releases.TmuxSourceManaged || strings.Join(tm.HexokitFeatures, ",") != strings.Join(wantFeatures, ",") {
 			t.Errorf("tmux json = %+v, want OK / 3.8a-hk1 / shll-managed / %v", tm, wantFeatures)
@@ -1142,7 +1144,7 @@ func TestDoctor_TmuxRow_SystemManagedAndBelowFloor(t *testing.T) {
 			t.Fatalf("runDoctor text err = %v", err)
 		}
 		wantDetail := "shll-managed (hexokit_features: option-notify,no-target,no-pty)"
-		if !lineHas(stdout.String(), "tmux", wantDetail) {
+		if !lineHas(stdout.String(), tmuxDisplayName, wantDetail) {
 			t.Errorf("expected %q on tmux line:\n%s", wantDetail, stdout.String())
 		}
 	})
@@ -1184,7 +1186,7 @@ func TestDoctor_TmuxRow_SystemManagedAndBelowFloor(t *testing.T) {
 		if !errors.Is(err, errSilent) {
 			t.Fatalf("err = %v, want errSilent (missing tmux FAILs)", err)
 		}
-		if !lineHas(stdout.String(), "tmux", markerFail) || !lineHas(stdout.String(), "tmux", suggestMissing) {
+		if !lineHas(stdout.String(), tmuxDisplayName, markerFail) || !lineHas(stdout.String(), tmuxDisplayName, suggestMissing) {
 			t.Errorf("expected tmux FAIL with install suggestion:\n%s", stdout.String())
 		}
 	})
@@ -1265,8 +1267,9 @@ func TestDoctor_GmuxRow(t *testing.T) {
 		if err := json.Unmarshal(stdout.Bytes(), &results); err != nil {
 			t.Fatal(err)
 		}
-		if len(results) != len(Roster)+3 || results[len(results)-1].Tool != releases.GmuxBinaryName {
-			t.Fatalf("expected gmux as last of %d rows, got %+v", len(Roster)+3, results)
+		gridAt := slices.IndexFunc(results, func(r doctorResult) bool { return r.Tool == gridToolName })
+		if len(results) != len(Roster)+3 || gridAt < 1 || results[gridAt-1].Tool != releases.GmuxBinaryName {
+			t.Fatalf("expected gmux directly before grid in %d rows, got %+v", len(Roster)+3, results)
 		}
 		gm := resultByTool(results)[releases.GmuxBinaryName]
 		if gm.Status != markerOK || gm.Version != "v0.1.4" || gm.Source != releases.GmuxSourceManaged || !gm.OnPath || !gm.VersionOK {

@@ -111,17 +111,17 @@ type checkUpdatesReport struct {
 
 // checkTarget is one tool the sweep covers: shll itself first (anchored on its
 // brew formula, mirroring `shll changelog`'s bare-sweep precedent), then every
-// Roster tool in roster order. formulaLeaf is the tap-relative formula
+// suite tool in toolkit order. formulaLeaf is the tap-relative formula
 // name (`hexokit`, `shll`) emitted as the JSON `formula` field, matching the
 // manifest's own formula values. A DELEGATED (non-brew) roster tool carries
 // its Probe instead: brewFormula stays empty and its installed anchor comes
-// from the probe spec (`rk desktop status`), never a brew read.
+// from the probe spec (`hexokit desktop status`), never a brew read.
 type checkTarget struct {
 	name        string
 	formulaLeaf string
 	brewFormula string
 	repo        string
-	tool        Tool // the roster entry (zero for shll-self, managed tmux, and managed gmux)
+	tool        Tool // the roster, engine or tmux descriptor (zero for shll-self)
 	isTmux      bool // true for the managed shllai/tmux target
 	isGmux      bool // true for the managed shllai/gmux target
 	isGrid      bool // true for the managed shllai/grid target
@@ -193,7 +193,7 @@ only (omitted from --json, noted in the table) and the run still exits 0.`,
 // failure fails the whole check: one fetch, exit 1), resolve every target
 // concurrently (direct-layout / PATH / optional brew probe + per-tool GitHub
 // fetch on the github backend, indexed by position so output stays shll-first
-// roster order), then render the human table or the --json machine contract.
+// toolkit order), then render the human table or the --json machine contract.
 // github-backend per-tool fetch failures degrade per-tool and never change the
 // exit code (Constitution V — the changelog degradation precedent).
 func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source string, jsonOut bool) error {
@@ -230,47 +230,46 @@ func runCheckUpdates(ctx context.Context, stdout, stderr io.Writer, source strin
 // checkUpdateTargets returns the sweep set: shll itself FIRST (the unified
 // shll-first ordering principle; installed anchor = its brew formula, never
 // the running binary's ldflags version — the changelog bare-sweep precedent),
-// then every Roster tool in roster order. shll is NOT added to Roster
+// then every suiteTools entry in toolkit order. shll is NOT added to Roster
 // (Constitution III). A delegated (non-brew) roster tool carries no
 // brewFormula/formulaLeaf — its installed anchor resolves through its Probe
 // spec (resolveOneTarget) and the JSON `formula` field falls back to its name.
 func checkUpdateTargets() []checkTarget {
-	targets := make([]checkTarget, 0, len(Roster)+3)
-	targets = append(targets, checkTarget{
+	targets := []checkTarget{{
 		name:        shllSelf.Name,
 		formulaLeaf: strings.TrimPrefix(shllFormula, formulaPrefix),
 		brewFormula: shllFormula,
 		repo:        shllSelf.Repo,
-	})
-	for _, t := range Roster {
-		tgt := checkTarget{name: t.Name, repo: t.Repo, tool: t, isGrid: t.Name == gridToolName}
-		if t.brewManaged() {
-			tgt.formulaLeaf = strings.TrimPrefix(t.Formula, formulaPrefix)
-			tgt.brewFormula = t.Formula
-		} else {
-			// No formula to name — the name is the identifier (never a bare
-			// `brew install rk-desktop` hint; it is not a formula).
-			tgt.formulaLeaf = t.Name
-		}
-		targets = append(targets, tgt)
+	}}
+	for _, t := range suiteTools() {
+		targets = append(targets, checkTargetFor(t))
 	}
-	targets = append(targets, checkTarget{
-		name:        releases.TmuxBinaryName,
-		formulaLeaf: releases.TmuxBinaryName,
-		repo:        releases.TmuxRepo,
-		isTmux:      true,
-	})
-	targets = append(targets, checkTarget{
-		name:        releases.GmuxBinaryName,
-		formulaLeaf: releases.GmuxBinaryName,
-		repo:        releases.GmuxRepo,
-		isGmux:      true,
-	})
 	return targets
 }
 
+// checkTargetFor builds the sweep target for one suite tool.
+func checkTargetFor(t Tool) checkTarget {
+	tgt := checkTarget{
+		name:   t.label(),
+		repo:   t.Repo,
+		tool:   t,
+		isTmux: t.Name == tmuxTool.Name,
+		isGmux: t.Name == gmuxToolName,
+		isGrid: t.Name == gridToolName,
+	}
+	if t.brewManaged() {
+		tgt.formulaLeaf = strings.TrimPrefix(t.Formula, formulaPrefix)
+		tgt.brewFormula = t.Formula
+	} else {
+		// No formula to name — the tool name is the identifier (never a bare
+		// `brew install hexokit-desktop` hint; it is not a formula).
+		tgt.formulaLeaf = t.Name
+	}
+	return tgt
+}
+
 // resolveCheckUpdates resolves every target CONCURRENTLY (one goroutine per
-// target, results indexed by position so output order stays shll-first roster
+// target, results indexed by position so output order stays shll-first toolkit
 // order — the resolveChangelog/probeInstalled pattern). Each goroutine makes
 // one brew read (the installed anchor) plus, on the github backend, one
 // GitHub releases fetch; the released backend looks its target up in the
@@ -458,14 +457,18 @@ func probeGridCheckInstalled(ctx context.Context, home string) (installed string
 	return tmuxNoneInstalled, false
 }
 
-// manifestEntry looks a target's row up in the versions manifest by its roster
-// name first, then by each of the tool's LegacyNames in order. The manifest is
+// manifestEntry looks a target's row up in the versions manifest by its tool
+// name first (never the display label: tmux is keyed `tmux`), then by each of the tool's LegacyNames in order. The manifest is
 // published by the site on its own schedule, so across a rename it may still key
 // the tool under a prior name (hexokit's row was `run-kit`); the current name wins
 // when both are present. shll-self carries no LegacyNames (zero Tool), so its
 // lookup is by name only.
 func manifestEntry(m versions.Manifest, tgt checkTarget) (versions.ManifestTool, bool) {
-	for _, key := range append([]string{tgt.name}, tgt.tool.LegacyNames...) {
+	name := tgt.tool.Name
+	if name == "" {
+		name = tgt.name
+	}
+	for _, key := range append([]string{name}, tgt.tool.LegacyNames...) {
 		if mt, ok := m.Tools[key]; ok {
 			return mt, true
 		}

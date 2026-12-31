@@ -79,7 +79,7 @@ const (
 	suggestPathCollisionFmt = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
 	// tool whose probe reports absent — there is no formula to brew-install, so
-	// the suggestion names the tool's delegated install argv (e.g. `rk desktop
+	// the suggestion names the tool's delegated install argv (e.g. `hexokit desktop
 	// install`). Takes the argv joined as a command line.
 	suggestDelegatedMissingFmt = "run '%s'"
 	// suggestDelegatedUnreportableFmt is the delegated counterpart of
@@ -143,7 +143,7 @@ is on PATH, (2) it reports a version, (3) for legacy Homebrew /Cellar/ installs
 only, whether its formula is trusted (direct GitHub Release installs verify
 SHA256 digests and skip brew trust), and (4) — for tools that ship shell
 integration (hexokit, wt, tu, hop) — shll's composed shell-init eval block is
-present in your rc file. rk-desktop is checked through ` + "`rk desktop status`" + `.
+present in your rc file. hexokit-desktop is checked through ` + "`hexokit desktop status`" + `.
 doctor also checks that tmux >= 3.8, grid (+ gridd alignment when active), and
 gmux (+ gmuxd when managed) are available (reporting version, source: system or
 shll-managed, PATH shadow collisions, and hexokit_features when supported).
@@ -213,36 +213,33 @@ func runDoctorWithArgs(ctx context.Context, jsonOut, all bool, env func(string) 
 	fact := resolveWiringFact(env)
 	trust := resolveTrustFact(ctx)
 
-	results := make([]doctorResult, 0, len(Roster)+3)
+	results := []doctorResult{shllDoctorResult(env)}
 	anyFail := false
-	results = append(results, shllDoctorResult(env))
-	for _, tool := range Roster {
-		var res doctorResult
-		switch {
-		case tool.delegated():
-			res = evaluateDelegatedTool(ctx, tool)
-		case tool.Name == releases.GridBinaryName:
-			res = evaluateGrid(ctx, home)
-		default:
-			res = evaluateTool(ctx, home, tool, fact, trust)
-		}
+	for _, tool := range suiteTools() {
+		res := evaluateSuiteTool(ctx, home, tool, fact, trust)
 		if res.Status == markerFail {
 			anyFail = true
 		}
 		results = append(results, res)
 	}
-	tmuxRes := evaluateTmux(ctx, home)
-	if tmuxRes.Status == markerFail {
-		anyFail = true
-	}
-	results = append(results, tmuxRes)
-	gmuxRes := evaluateGmux(ctx, home)
-	if gmuxRes.Status == markerFail {
-		anyFail = true
-	}
-	results = append(results, gmuxRes)
 
 	return emitDoctorResults(stdout, stderr, jsonOut, results, anyFail)
+}
+
+// evaluateSuiteTool picks the check for one whole-suite row.
+func evaluateSuiteTool(ctx context.Context, home string, tool Tool, fact wiringFact, trust trustFact) doctorResult {
+	switch {
+	case tool.Name == tmuxTool.Name:
+		return evaluateTmux(ctx, home)
+	case tool.Name == gmuxToolName:
+		return evaluateGmux(ctx, home)
+	case tool.delegated():
+		return evaluateDelegatedTool(ctx, tool)
+	case tool.Name == gridToolName:
+		return evaluateGrid(ctx, home)
+	default:
+		return evaluateTool(ctx, home, tool, fact, trust)
+	}
 }
 
 func runGridProfileDoctor(ctx context.Context, jsonOut bool, env func(string) string, home string, stdout, stderr io.Writer, sel gridProfileSelection) error {
@@ -255,12 +252,15 @@ func runGridProfileDoctor(ctx context.Context, jsonOut bool, env func(string) st
 		results = append(results, r)
 	}
 
+	// Toolkit order: gmux, grid, gridd, grid-desktop.
+	if sel.gridd {
+		appendRes(evaluateGmux(ctx, home))
+	}
 	if sel.grid || sel.gridd {
 		appendRes(evaluateGrid(ctx, home))
 	}
 	if sel.gridd {
 		appendRes(evaluateGridd(ctx, home))
-		appendRes(evaluateGmux(ctx, home))
 	}
 	if sel.gridDesktop {
 		appendRes(evaluateGridDesktop(env, home))
@@ -488,7 +488,7 @@ func shllDoctorResult(env func(string) string) doctorResult {
 }
 
 // evaluateDelegatedTool composes the doctor row for a delegated (non-brew)
-// roster tool (rk-desktop). The Probe spec is the only check: installed +
+// roster tool (hexokit-desktop). The Probe spec is the only check: installed +
 // version → OK; absent (the probe's absent value) → FAIL with the delegated
 // install hint; an unanswerable probe (prerequisite binary missing, transport
 // error, or a non-zero exit incl. an unsupported-platform refusal) → FAIL with
@@ -562,7 +562,7 @@ func probeVersion(ctx context.Context, tool Tool) (string, versionState) {
 	return v, versionOK
 }
 
-// renderDoctorText prints one tabwriter-aligned line per tool in roster order,
+// renderDoctorText prints one tabwriter-aligned line per tool in toolkit order,
 // followed by a problem-count summary tail when any tool is non-OK. The OK marker
 // MAY be colored green on a real TTY (ui.go's colorEnabled — doctor is
 // human-facing, not eval'd, so the shell-init eval-safety exception does not
@@ -571,14 +571,19 @@ func evaluateTmux(ctx context.Context, home string) doctorResult {
 	st := probeTmuxStatus(ctx, home)
 	if !st.Installed {
 		return doctorResult{
-			Tool:       releases.TmuxBinaryName,
+			Tool:       tmuxTool.label(),
 			Status:     markerFail,
 			Suggestion: suggestMissing,
 		}
 	}
+	// A system tmux is not our build, so it keeps its own name.
+	name := tmuxTool.label()
+	if !st.Managed {
+		name = tmuxTool.Name
+	}
 	if !st.MeetsFloor {
 		return doctorResult{
-			Tool:            releases.TmuxBinaryName,
+			Tool:            name,
 			Status:          markerFail,
 			Version:         st.Version,
 			Source:          st.Source,
@@ -589,7 +594,7 @@ func evaluateTmux(ctx context.Context, home string) doctorResult {
 		}
 	}
 	return doctorResult{
-		Tool:            releases.TmuxBinaryName,
+		Tool:            name,
 		Status:          markerOK,
 		Version:         st.Version,
 		Source:          st.Source,

@@ -1,0 +1,14 @@
+# One toolkit order, hexokit-desktop (formerly rk-desktop) and hexokit-tmux.
+shll version
+shll list | cut -c1-24
+shll doctor | cut -c1-40
+# A bare machine: the whole-suite install preview, in walk order.
+PATH=/usr/bin:/bin "$(command -v shll)" install --dry-run
+# The old desktop name still works, with no rename notice; the valid-targets list does not offer it.
+shll update rk-desktop --dry-run
+shll update nope
+# Seed a managed tmux and two direct installs: the hexokit-tmux row and the reverse-order removal preview.
+for t in fab-kit:fab-kit hexokit:hexokit tmux:tmux; do d="$HOME/demo-shll/libexec/${t%:*}"; mkdir -p "$d/3.8a-hk8" "$HOME/demo-shll/bin" && printf '#!/bin/sh\necho "%s 3.8a-hk8"\n' "${t#*:}" > "$d/3.8a-hk8/${t#*:}" && chmod +x "$d/3.8a-hk8/${t#*:}" && ln -s 3.8a-hk8 "$d/current" && ln -s "../libexec/${t%:*}/current/${t#*:}" "$HOME/demo-shll/bin/${t#*:}"; done
+SHLL_HOME="$HOME/demo-shll" shll version | grep -E 'tmux|gmux'
+SHLL_HOME="$HOME/demo-shll" shll uninstall --dry-run
+shll uninstall --help | sed -n '3,9p'

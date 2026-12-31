@@ -69,10 +69,10 @@ func TestShellInit_ZshAllIntegratorsInstalled(t *testing.T) {
 	}
 	// shll's PATH snippet precedes the roster blocks in deterministic order.
 	want := "# ── shll ──\n" + shllPathInitBlock() +
-		"# ── hexokit ──\n## hexokit init\nexport HK=1\n" +
 		"# ── wt ──\n## wt init\nexport WT=1\n" +
 		"# ── tu ──\n## tu init\nexport TU=1\n" +
-		"# ── hop ──\n## hop init\nexport HOP=1\n"
+		"# ── hop ──\n## hop init\nexport HOP=1\n" +
+		"# ── hexokit ──\n## hexokit init\nexport HK=1\n"
 	if stdout.String() != want {
 		t.Fatalf("stdout = %q, want %q", stdout.String(), want)
 	}
@@ -308,9 +308,9 @@ func TestShellInit_DeterministicOrder(t *testing.T) {
 		t.Fatalf("non-deterministic output: %q vs %q", a.String(), b.String())
 	}
 	want := "# ── shll ──\n" + shllPathInitBlock() +
-		"# ── hexokit ──\nHK\n# ── wt ──\nWT\n# ── tu ──\nTU\n# ── hop ──\nHOP\n"
+		"# ── wt ──\nWT\n# ── tu ──\nTU\n# ── hop ──\nHOP\n# ── hexokit ──\nHK\n"
 	if a.String() != want {
-		t.Fatalf("order = %q, want %q (HK then WT then TU then HOP in roster order, each separator-prefixed)", a.String(), want)
+		t.Fatalf("order = %q, want %q (WT then TU then HOP then HK in roster order, each separator-prefixed)", a.String(), want)
 	}
 }
 

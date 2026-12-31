@@ -238,7 +238,7 @@ func TestURLHelpers(t *testing.T) {
 	if got := CompareURL("hop", "v0.1.16", "v0.1.18"); got != "https://github.com/shllai/hop/compare/v0.1.16...v0.1.18" {
 		t.Errorf("CompareURL (v-prefixed) = %q", got)
 	}
-	// The helper takes the repo slug, not the tool name (rk-desktop's repo is hexokit).
+	// The helper takes the repo slug, not the tool name (hexokit-desktop's repo is hexokit).
 	if got := ReleasesURL("hexokit"); got != "https://github.com/shllai/hexokit/releases" {
 		t.Errorf("ReleasesURL = %q", got)
 	}

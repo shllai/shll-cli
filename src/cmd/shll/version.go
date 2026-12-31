@@ -41,8 +41,9 @@ func newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "print versions of shll and every installed shll tool",
 		Long: `Print a column-aligned plain-text table showing the version of shll itself,
-every roster tool, managed gmux, gridd, and grid-desktop. Uninstalled tools show
-"not installed". Output is plain text — no colors, no JSON — so it pastes cleanly
+every roster tool, managed hexokit-tmux and gmux, gridd, and grid-desktop.
+Uninstalled tools show "not installed"; hexokit-tmux reports shll's own tmux
+build only, never a system tmux. Output is plain text — no colors, no JSON — so it pastes cleanly
 into bug reports.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,13 +61,41 @@ func runVersion(ctx context.Context, stdout io.Writer) error {
 	w := tabwriter.NewWriter(stdout, 0, 0, 2, ' ', 0)
 	home, _ := releases.ManagedHome()
 	fmt.Fprintf(w, "shll\t%s\n", normalizeVersion(version))
-	for _, tool := range Roster {
-		fmt.Fprintf(w, "%s\t%s\n", tool.Name, toolVersion(ctx, tool))
+	for _, tool := range toolkitOrder() {
+		fmt.Fprintf(w, "%s\t%s\n", tool.label(), versionCell(ctx, home, tool))
 	}
-	fmt.Fprintf(w, "%s\t%s\n", releases.GmuxBinaryName, gmuxVersion(ctx))
-	fmt.Fprintf(w, "%s\t%s\n", releases.GriddBinaryName, griddVersion(ctx, home))
-	fmt.Fprintf(w, "%s\t%s\n", releases.GridDesktopName, gridDesktopVersion(home))
 	return w.Flush()
+}
+
+// versionCell picks the probe for one toolkit row: engines and Grid profiles
+// have their own, everything else goes through toolVersion.
+func versionCell(ctx context.Context, home string, tool Tool) string {
+	switch tool.Name {
+	case tmuxTool.Name:
+		return managedTmuxVersion(ctx, home)
+	case gmuxToolName:
+		return gmuxVersion(ctx)
+	case griddToolName:
+		return griddVersion(ctx, home)
+	case gridDesktopToolName:
+		return gridDesktopVersion(home)
+	default:
+		return toolVersion(ctx, tool)
+	}
+}
+
+// managedTmuxVersion reports shll-managed tmux only, in doctor's format (no `v`
+// prefix). It runs `tmux -V`, which starts no server.
+func managedTmuxVersion(ctx context.Context, home string) string {
+	managedVer, ok := releases.InstalledVersion(home, releases.TmuxBinaryName, releases.TmuxBinaryName)
+	if !ok {
+		return notInstalledLabel
+	}
+	ver, _ := probeTmuxBinaryVersion(ctx, filepath.Join(releases.BinDir(home), releases.TmuxBinaryName), managedVer)
+	if ver == "" {
+		return notInstalledLabel
+	}
+	return ver
 }
 
 func griddVersion(ctx context.Context, home string) string {
@@ -113,12 +142,12 @@ func gmuxVersion(ctx context.Context) string {
 // for toolInstalled). This is NOT the brew probe (isInstalled in brew.go) used
 // by install/update.
 //
-// DELEGATED (NON-BREW) SEAM: for a tool with a Probe spec (rk-desktop) there is
+// DELEGATED (NON-BREW) SEAM: for a tool with a Probe spec (hexokit-desktop) there is
 // no `--version` surface — the probe runs the spec's Argv
-// (`rk desktop status`) via proc.RunCaptured under the same versionTimeout
+// (`hexokit desktop status`) via proc.RunCaptured under the same versionTimeout
 // bound, parses the LinePrefix line (`Installed:`), and returns a synthetic
 // `<Name> version <value>` line on success (which normalizeVersion's
-// prefix-strip renders as the raw value — run-kit's `v<X>` passes through
+// prefix-strip renders as the raw value — hexokit's `v<X>` passes through
 // verbatim). Any failure — transport error, non-zero exit (including an
 // unsupported-platform refusal), a missing line, or the AbsentValue — returns
 // an error, which every caller maps to its not-installed representation.
@@ -170,7 +199,7 @@ func probeDelegatedVersion(ctx context.Context, tool Tool) ([]byte, error) {
 		return nil, err
 	}
 	if code != 0 {
-		// A non-zero exit (e.g. run-kit's unsupported-platform refusal) means
+		// A non-zero exit (e.g. hexokit's unsupported-platform refusal) means
 		// "not actionable here" — collapse to the not-installed signal; callers
 		// that need the refusal detail re-run the spec (see install.go).
 		return nil, errors.New(string(stderr))
@@ -180,7 +209,7 @@ func probeDelegatedVersion(ctx context.Context, tool Tool) ([]byte, error) {
 		return nil, errors.New(tool.Name + ": " + notInstalledLabel)
 	}
 	// Synthetic `<Name> version <value>` line: normalizeVersion's prefix-strip
-	// renders the raw value (run-kit's `v<X>` passes through verbatim).
+	// renders the raw value (hexokit's `v<X>` passes through verbatim).
 	return []byte(tool.Name + " version " + value + "\n"), nil
 }
 
