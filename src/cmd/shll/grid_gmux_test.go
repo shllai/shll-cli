@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -20,6 +21,41 @@ import (
 	"github.com/shllai/shll-cli/internal/proc"
 	"github.com/shllai/shll-cli/internal/releases"
 )
+
+// fakeGmuxdScript is a long-running gmuxd stand-in that announces when it is up,
+// so startFakeGmuxd can wait for it.
+const fakeGmuxdScript = "#!/bin/sh\necho ready\nexec sleep 30\n"
+
+// startFakeGmuxd runs bin (seeded with fakeGmuxdScript) and returns once it is up.
+// The wait matters: an update prunes the old version directory, and macOS SIGKILLs
+// a process whose executable is deleted while it is still starting. The returned
+// channel yields the exit error and is then closed.
+func startFakeGmuxd(t *testing.T, bin string) (pid int, done <-chan error) {
+	t.Helper()
+	cmd := exec.Command(bin)
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatalf("gmuxd stand-in stdout: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("start gmuxd stand-in: %v", err)
+	}
+	line, readErr := bufio.NewReader(stdout).ReadString('\n')
+
+	exited := make(chan error, 1)
+	go func() {
+		exited <- cmd.Wait()
+		close(exited)
+	}()
+	t.Cleanup(func() {
+		_ = cmd.Process.Kill()
+		<-exited
+	})
+	if readErr != nil || line != "ready\n" {
+		t.Fatalf("gmuxd stand-in did not become ready: output %q, err %v", line, readErr)
+	}
+	return cmd.Process.Pid, exited
+}
 
 func TestUpdate_ManagedGmuxLifecycleAndDigest(t *testing.T) {
 	setupRosterAtLatest := func(t *testing.T, home string, assets map[string]fakeAssetSpec) {
@@ -167,27 +203,14 @@ func TestUpdate_ManagedGmuxLifecycleAndDigest(t *testing.T) {
 		setupRosterAtLatest(t, home, assets)
 		seedDirectInstall(t, home, releases.GmuxBinaryName, "0.1.3", map[string]string{
 			releases.GmuxBinaryName: "#!/bin/sh\necho gmux version v0.1.3\n",
-			releases.GmuxDaemonName: "#!/bin/sh\nexec sleep 30\n",
+			releases.GmuxDaemonName: fakeGmuxdScript,
 		}, releases.GmuxSpec().Symlinks)
 
 		binDaemon := filepath.Join(releases.BinDir(home), releases.GmuxDaemonName)
-		daemonCmd := exec.Command(binDaemon)
-		if err := daemonCmd.Start(); err != nil {
-			t.Fatalf("start live gmuxd child: %v", err)
-		}
-		doneCh := make(chan error, 1)
-		go func() {
-			doneCh <- daemonCmd.Wait()
-		}()
-		t.Cleanup(func() {
-			if daemonCmd.Process != nil {
-				_ = daemonCmd.Process.Kill()
-			}
-			<-doneCh
-		})
+		daemonPid, doneCh := startFakeGmuxd(t, binDaemon)
 
-		if err := syscall.Kill(daemonCmd.Process.Pid, 0); err != nil {
-			t.Fatalf("expected live gmuxd pid %d to be running before update: %v", daemonCmd.Process.Pid, err)
+		if err := syscall.Kill(daemonPid, 0); err != nil {
+			t.Fatalf("expected live gmuxd pid %d to be running before update: %v", daemonPid, err)
 		}
 
 		managedTmux := filepath.Join(releases.BinDir(home), "tmux")
@@ -223,8 +246,8 @@ func TestUpdate_ManagedGmuxLifecycleAndDigest(t *testing.T) {
 			t.Fatalf("running gmuxd exited unexpectedly during shll update: %v", waitErr)
 		default:
 		}
-		if err := syscall.Kill(daemonCmd.Process.Pid, 0); err != nil {
-			t.Fatalf("running gmuxd pid %d died during shll update: %v", daemonCmd.Process.Pid, err)
+		if err := syscall.Kill(daemonPid, 0); err != nil {
+			t.Fatalf("running gmuxd pid %d died during shll update: %v", daemonPid, err)
 		}
 
 		if ver, ok := releases.GmuxInstalled(home); !ok || ver != "0.1.4" {
