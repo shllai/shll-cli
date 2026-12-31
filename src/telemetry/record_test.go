@@ -574,6 +574,22 @@ func TestSwitchesApplyWhenRecordingAndWhenUploading(t *testing.T) {
 	})
 }
 
+// writeFakeUploader installs a stand-in shll in bin that runs the shell commands
+// in body, and runs it once before the test does. The first run of a new
+// executable can take macOS longer than detachWait, which would time out the
+// detach step the tests are about.
+func writeFakeUploader(t *testing.T, bin, body string) {
+	t.Helper()
+	path := filepath.Join(bin, "shll")
+	script := "#!/bin/sh\n[ \"$1\" = warm-up ] && exit 0\n" + body
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := exec.Command(path, "warm-up").Run(); err != nil {
+		t.Fatalf("warm up the stand-in uploader: %v", err)
+	}
+}
+
 // With nothing replacing it, a tool starts `shll telemetry flush` and does
 // not wait for it.
 func TestTheUploaderIsStartedInTheBackground(t *testing.T) {
@@ -584,12 +600,9 @@ func TestTheUploaderIsStartedInTheBackground(t *testing.T) {
 	// A stand-in for shll: asked to detach, it starts the upload as a
 	// process of its own and returns; the upload takes a moment and then
 	// leaves its arguments behind.
-	script := "#!/bin/sh\n" +
-		"case \"$*\" in *--detach) /bin/sh -c '\"$0\" telemetry flush &' \"$0\"; exit 0;; esac\n" +
+	script := "case \"$*\" in *--detach) /bin/sh -c '\"$0\" telemetry flush &' \"$0\"; exit 0;; esac\n" +
 		"/bin/sleep 0.3\nprintf '%s ' \"$@\" > " + out + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "shll"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeUploader(t, bin, script)
 	t.Setenv("PATH", bin)
 
 	began := time.Now()
@@ -629,12 +642,9 @@ func TestAnUploaderThatCannotDetachIsStartedDirectly(t *testing.T) {
 	hook.Kick = nil
 	bin := t.TempDir()
 	out := filepath.Join(t.TempDir(), "argv")
-	script := "#!/bin/sh\n" +
-		"case \"$*\" in *--detach) echo 'unknown flag: --detach' >&2; exit 2;; esac\n" +
+	script := "case \"$*\" in *--detach) echo 'unknown flag: --detach' >&2; exit 2;; esac\n" +
 		"printf '%s ' \"$@\" > " + out + "\n"
-	if err := os.WriteFile(filepath.Join(bin, "shll"), []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	writeFakeUploader(t, bin, script)
 	t.Setenv("PATH", bin)
 
 	Start("wt", "0.1.8", []string{"list"}).Wait()
