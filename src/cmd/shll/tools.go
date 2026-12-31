@@ -41,7 +41,7 @@ type Tool struct {
 	//
 	// Use the literal token `<shell>` to indicate where the user-supplied shell
 	// name (zsh, bash) should be substituted at composition time. Every current
-	// integrator (`hexokit`, `wt`, `tu`, `hop`) takes a shell argument; if a future tool
+	// integrator (`wt`, `tu`, `hop`, `hexokit`) takes a shell argument; if a future tool
 	// shipped a no-arg shell-init, its argv would simply omit the placeholder.
 	ShellInit []string
 	// Update is the argv of the tool's own update invocation (e.g. `{"wt",

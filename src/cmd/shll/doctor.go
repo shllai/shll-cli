@@ -142,7 +142,7 @@ installed and wired. For every roster tool, doctor checks that (1) the binary
 is on PATH, (2) it reports a version, (3) for legacy Homebrew /Cellar/ installs
 only, whether its formula is trusted (direct GitHub Release installs verify
 SHA256 digests and skip brew trust), and (4) — for tools that ship shell
-integration (hexokit, wt, tu, hop) — shll's composed shell-init eval block is
+integration (wt, tu, hop, hexokit) — shll's composed shell-init eval block is
 present in your rc file. hexokit-desktop is checked through ` + "`hexokit desktop status`" + `.
 doctor also checks that tmux >= 3.8, grid (+ gridd alignment when active), and
 gmux (+ gmuxd when managed) are available (reporting version, source: system or

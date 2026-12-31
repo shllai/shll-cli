@@ -158,7 +158,7 @@ A committed demo list under `docs/demos/` SHALL show the new order and names and
 
 ### Phase 4: Polish
 
-- [x] T011 Update `README.md`, `docs/site/install.md`, `workflows.md`, `skill.md`, `standards/update.md`, `standards/install-composition.md`, sync the embedded copies, and update `fab/project/context.md`, `scripts/demo.sh` and `.agents/skills/bulk-shll-op/SKILL.md` <!-- R11 -->
+- [x] T011 Update `README.md`, `docs/site/install.md`, `workflows.md`, `skill.md`, `standards/update.md`, `standards/install-composition.md`, sync the embedded copies, and update `fab/project/context.md`, `scripts/demo.sh` and `.agents/skills/bulk-shll-op/SKILL.md` <!-- R11 --> <!-- rework: hexokit still first in standards/update.md, standards/shell-init.md, README lines 31 and 227, and --help lists -->
 - [x] T012 Add `docs/demos/toolkit-order.demo` and run `just demo toolkit-order --before` <!-- R12 -->
 
 ## Execution Order
@@ -170,44 +170,53 @@ A committed demo list under `docs/demos/` SHALL show the new order and names and
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `Roster` has the specified order and unchanged membership, pinned by `TestRosterOrder`
-- [ ] A-002 R2: The full order is defined once and derived from the declarations, with a test pinning it
-- [ ] A-003 R5: The desktop entry uses the new name and `hexokit desktop …` argv
-- [ ] A-004 R8: `version` prints the `hexokit-tmux` row as specified
-- [ ] A-005 R11: Docs, embedded copies, context, demo script and skill use the new names and order
-- [ ] A-006 R12: The demo list exists and produces before and after transcripts
+- [x] A-001 R1: `Roster` has the specified order and unchanged membership, pinned by `TestRosterOrder`
+- [x] A-002 R2: The full order is defined once and derived from the declarations, with a test pinning it
+- [x] A-003 R5: The desktop entry uses the new name and `hexokit desktop …` argv
+- [x] A-004 R8: `version` prints the `hexokit-tmux` row as specified
+- [x] A-005 R11: Docs, embedded copies, context, demo script and skill use the new names and order
+- [x] A-006 R12: The demo list exists and produces before and after transcripts
 
 ### Behavioral Correctness
 
-- [ ] A-007 R3: `version`, `doctor`, `check-updates`, `changelog` and target lists follow the shared order
-- [ ] A-008 R4: `install`, `update` and `uninstall` follow the specified order, and every listed behavior is preserved
-- [ ] A-009 R9: tmux is labelled as specified on each surface in text and JSON
+- [x] A-007 R3: `version`, `doctor`, `check-updates`, `changelog` and target lists follow the shared order
+- [x] A-008 R4: `install`, `update` and `uninstall` follow the specified order, and every listed behavior is preserved
+- [x] A-009 R9: tmux is labelled as specified on each surface in text and JSON
 
 ### Scenario Coverage
 
-- [ ] A-010 R6: Tests show `rk-desktop` resolves with no notice and is not advertised
-- [ ] A-011 R10: Tests show the manifest lookup still uses `tmux` and uninstall removes the `tmux` paths
+- [x] A-010 R6: Tests show `rk-desktop` resolves with no notice and is not advertised
+- [x] A-011 R10: Tests show the manifest lookup still uses `tmux` and uninstall removes the `tmux` paths
 
 ### Edge Cases & Error Handling
 
-- [ ] A-012 R7: Both refusal tokens still produce a clean skip
-- [ ] A-013 R4: A missing `hexokit` and desktop app install in the same run
-- [ ] A-014 R9: A system-only tmux keeps the name `tmux` in `doctor`
+- [x] A-012 R7: Both refusal tokens still produce a clean skip
+- [x] A-013 R4: A missing `hexokit` and desktop app install in the same run
+- [x] A-014 R9: A system-only tmux keeps the name `tmux` in `doctor`
 
 ### Code Quality
 
-- [ ] A-015 Pattern consistency: New code follows naming and structural patterns of surrounding code
-- [ ] A-016 No unnecessary duplication: Existing utilities reused where applicable
-- [ ] A-017 Subprocess calls go through `internal/proc`, never raw `os/exec`
-- [ ] A-018 No magic strings: new names and tokens are named constants
-- [ ] A-019 No god functions: new or changed functions stay focused
-- [ ] A-020 Sub-tool integration goes through the sub-tool's own CLI
+- [x] A-015 Pattern consistency: New code follows naming and structural patterns of surrounding code
+- [x] A-016 No unnecessary duplication: Existing utilities reused where applicable
+- [x] A-017 Subprocess calls go through `internal/proc`, never raw `os/exec`
+- [x] A-018 No magic strings: new names and tokens are named constants
+- [x] A-019 No god functions: new or changed functions stay focused
+- [x] A-020 Sub-tool integration goes through the sub-tool's own CLI
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `runDirectInstallBatchOffset` `offset` parameter and the `runDirectInstallBatch` wrapper (`src/cmd/shll/install.go`) — the Grid profile run now downloads its batch first, so every caller passes offset 0 and one function is enough
+- `checkTarget.isTmux`, `isGmux`, `isGrid` (`src/cmd/shll/check_updates.go`) — `checkTargetFor` now derives all three from `tool.Name`, so `resolveOneTarget` could switch on the name directly
+
+## Deferred Findings
+
+- scope — `src/cmd/shll/tools.go` (`hexokit-desktop` `Probe`/`Install`/`Update`) — on a machine whose only HexoKit binary is a legacy `rk` or `run-kit`, the desktop app now reports `not installed` and `shll install` skips it, where `rk desktop …` worked before
 
 ## Assumptions
 

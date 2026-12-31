@@ -136,7 +136,7 @@ func TestList_RepoLinks(t *testing.T) {
 	// Regression guard for the repo-slug 404 footgun: hexokit-desktop's Name and Repo
 	// diverge (it ships in the hexokit repo), so hexokit and hexokit-desktop MUST both
 	// resolve to .../hexokit — never the pre-rename .../run-kit slug, nor a dead
-	// .../rk* link (the "rk" prefix covers both .../rk and .../hexokit-desktop).
+	// .../rk* link (the "rk" prefix covers both .../rk and .../rk-desktop).
 	if !strings.Contains(out, githubOrgBase+"hexokit") {
 		t.Errorf("hexokit row must resolve to %s. output:\n%s", githubOrgBase+"hexokit", out)
 	}
