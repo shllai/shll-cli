@@ -406,21 +406,8 @@ func runGridProfileUninstall(stdin io.Reader, stdout, stderr io.Writer, home str
 	gridTool, _ := rosterTool(gridToolName)
 
 	if sel.gridDesktop {
-		if deskVer, ok := releases.GridDesktopInstalled(home); ok {
-			targets = append(targets, uninstallTarget{
-				tool:       gridDesktopTool,
-				version:    deskVer,
-				isDirect:   true,
-				isDesktop:  true,
-				previewCmd: fmt.Sprintf("remove %s", releases.GridDesktopPath(home)),
-			})
-		} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.GridDesktopName)); err == nil {
-			targets = append(targets, uninstallTarget{
-				tool:       gridDesktopTool,
-				isDirect:   true,
-				isDesktop:  true,
-				previewCmd: fmt.Sprintf("remove %s", releases.ToolLibexecDir(home, releases.GridDesktopName)),
-			})
+		if target, ok := directUninstallTarget(home, gridDesktopTool); ok {
+			targets = append(targets, target)
 		}
 	}
 

@@ -134,38 +134,42 @@ Command `Long` help strings (`install.go`, `update.go`, `uninstall.go`), `docs/s
 
 ### Functional Completeness
 
-- [ ] A-001 R1: `Roster` contains 10 entries in exact order (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`), `GridProfiles` contains only `gridd`, `toolkitOrder()` and `validTargets()` remain unchanged, and `suiteTools()` includes `grid-desktop` right after `grid`.
-- [ ] A-002 R2: `probeToolVersion` / `toolInstalled` detect `grid-desktop` statelessly via `releases.GridDesktopInstalled(home)` with zero `grid-desktop` subprocess invocations across `shll list`, `shll list --json`, `shll check-updates`, and `shll skill`.
-- [ ] A-003 R3: Bare `shll install` installs `grid-desktop` via `releases.InstallGridDesktop` on macOS and graphical Linux, previews it under `--dry-run`, skips silently when already installed, and skips cleanly with a note on headless Linux without failing.
-- [ ] A-004 R4: Bare `shll update` installs or updates `grid-desktop` via `releases.ResolveGridDesktop` + `releases.InstallGridDesktop` on macOS and graphical Linux, previews under `--dry-run`, skips cleanly with a note on headless Linux, and records `grid-desktop` installs/upgrades in the `What changed:` digest.
-- [ ] A-005 R5: Bare `shll doctor` includes `grid-desktop` (`OK` when installed, `FAIL` when absent on macOS/graphical Linux, `OK` with skip note on headless Linux so exit code remains 0), while explicit `shll doctor grid-desktop` still reports `FAIL` when absent on headless Linux.
-- [ ] A-006 R6: Bare `shll uninstall` includes `grid-desktop` in the removal plan (`isDesktop: true`) and removes it via `releases.RemoveGridDesktop(home)` on both macOS (`/Applications/Grid.app`) and Linux (`$SHLL_HOME`).
-- [ ] A-007 R7: CLI help text, `docs/site/standards/install-composition.md`, `src/cmd/shll/standards/install-composition.md`, `docs/site/skill.md`, `src/cmd/shll/skill/skill.md`, and `README.md` are updated consistently and pass embedded/site drift checks.
+- [x] A-001 R1: `Roster` contains 10 entries in exact order (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`), `GridProfiles` contains only `gridd`, `toolkitOrder()` and `validTargets()` remain unchanged, and `suiteTools()` includes `grid-desktop` right after `grid`.
+- [x] A-002 R2: `probeToolVersion` / `toolInstalled` detect `grid-desktop` statelessly via `releases.GridDesktopInstalled(home)` with zero `grid-desktop` subprocess invocations across `shll list`, `shll list --json`, `shll check-updates`, and `shll skill`.
+- [x] A-003 R3: Bare `shll install` installs `grid-desktop` via `releases.InstallGridDesktop` on macOS and graphical Linux, previews it under `--dry-run`, skips silently when already installed, and skips cleanly with a note on headless Linux without failing.
+- [x] A-004 R4: Bare `shll update` installs or updates `grid-desktop` via `releases.ResolveGridDesktop` + `releases.InstallGridDesktop` on macOS and graphical Linux, previews under `--dry-run`, skips cleanly with a note on headless Linux, and records `grid-desktop` installs/upgrades in the `What changed:` digest.
+- [x] A-005 R5: Bare `shll doctor` includes `grid-desktop` (`OK` when installed, `FAIL` when absent on macOS/graphical Linux, `OK` with skip note on headless Linux so exit code remains 0), while explicit `shll doctor grid-desktop` still reports `FAIL` when absent on headless Linux.
+- [x] A-006 R6: Bare `shll uninstall` includes `grid-desktop` in the removal plan (`isDesktop: true`) and removes it via `releases.RemoveGridDesktop(home)` on both macOS (`/Applications/Grid.app`) and Linux (`$SHLL_HOME`).
+- [x] A-007 R7: CLI help text, `docs/site/standards/install-composition.md`, `src/cmd/shll/standards/install-composition.md`, `docs/site/skill.md`, `src/cmd/shll/skill/skill.md`, and `README.md` are updated consistently and pass embedded/site drift checks.
 
 ### Behavioral Correctness
 
-- [ ] A-008 R1: Standalone Grid profile commands (`shll install|update|uninstall|doctor` with `grid`, `gridd`, `grid-desktop`, `grid --all`) preserve their exact isolation, dependency-retention, and `--all` usage-exit-2 contracts.
-- [ ] A-009 R4: Targeted `shll update grid-desktop` on headless Linux still fails fast with `errSilent` (only whole-suite `shll update` and `grid --all` skip cleanly with a note).
+- [x] A-008 R1: Standalone Grid profile commands (`shll install|update|uninstall|doctor` with `grid`, `gridd`, `grid-desktop`, `grid --all`) preserve their exact isolation, dependency-retention, and `--all` usage-exit-2 contracts.
+- [x] A-009 R4: Targeted `shll update grid-desktop` on headless Linux still fails fast with `errSilent` (only whole-suite `shll update` and `grid --all` skip cleanly with a note).
 
 ### Scenario Coverage
 
-- [ ] A-010 R3: Automated tests exercise bare `shll install` and bare `shll update` with `grid-desktop` on graphical/macOS mocks (install, upgrade, idempotent up-to-date, `--dry-run`, digest output) and headless Linux (clean skip note, exit 0), plus bare `shll doctor` (headless OK vs graphical FAIL) and bare `shll uninstall` (macOS `Grid.app` + Linux AppImage removal).
+- [x] A-010 R3: Automated tests exercise bare `shll install` and bare `shll update` with `grid-desktop` on graphical/macOS mocks (install, upgrade, idempotent up-to-date, `--dry-run`, digest output) and headless Linux (clean skip note, exit 0), plus bare `shll doctor` (headless OK vs graphical FAIL) and bare `shll uninstall` (macOS `Grid.app` + Linux AppImage removal).
 
 ### Edge Cases & Error Handling
 
-- [ ] A-011 R2: `shll list` and `shll skill` never spawn `grid-desktop` even when `grid-desktop` is absent or present on Linux/macOS; `shll check-updates` handles `grid-desktop` under both `--source github` and `--source released` cleanly.
-- [ ] A-012 R3: `InstallGridDesktop` remains fail-closed on SHA256 mismatch, missing checksum, or macOS `codesign` failure during whole-suite `shll install` and `shll update`, surfacing the error to stderr and returning non-zero (`errSilent`).
+- [x] A-011 R2: `shll list` and `shll skill` never spawn `grid-desktop` even when `grid-desktop` is absent or present on Linux/macOS; `shll check-updates` handles `grid-desktop` under both `--source github` and `--source released` cleanly.
+- [x] A-012 R3: `InstallGridDesktop` remains fail-closed on SHA256 mismatch, missing checksum, or macOS `codesign` failure during whole-suite `shll install` and `shll update`, surfacing the error to stderr and returning non-zero (`errSilent`).
 
 ### Code Quality
 
-- [ ] A-013 Pattern consistency: Changes follow existing `src/cmd/shll/` conventions (named constants per `fab/project/code-quality.md`, no magic strings, no raw `os/exec`, reusing `probeGridDesktopStatus`, `releases.InstallGridDesktop`, `releases.GridDesktopInstalled`, and `releases.RemoveGridDesktop`).
-- [ ] A-014 Full test suite: `go test ./...` in `src/` passes cleanly with zero failures.
+- [x] A-013 Pattern consistency: Changes follow existing `src/cmd/shll/` conventions (named constants per `fab/project/code-quality.md`, no magic strings, no raw `os/exec`, reusing `probeGridDesktopStatus`, `releases.InstallGridDesktop`, `releases.GridDesktopInstalled`, and `releases.RemoveGridDesktop`).
+- [x] A-014 Full test suite: `go test ./...` in `src/` passes cleanly with zero failures.
 
 ## Notes
 
 - Check items as you review: `- [x]`
 - All acceptance items must pass before `/fab-continue` (hydrate)
 - If an item is not applicable, mark checked and prefix with **N/A**: `- [x] A-NNN **N/A**: {reason}`
+
+## Deletion Candidates
+
+- `src/cmd/shll/version.go:80-81,130-135` (`gridDesktopVersion` and `case gridDesktopToolName` in `versionCell`) — redundant now that `probeToolVersionWithName` handles `grid-desktop` statelessly via `releases.GridDesktopInstalled(home)` and `toolVersion` produces the same normalized version or `notInstalledLabel`.
 
 ## Assumptions
 

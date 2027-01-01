@@ -115,6 +115,11 @@ type fakeAssetSpec struct {
 // optional tmux release on repo "tmux").
 func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, failAsset string) *httptest.Server {
 	t.Helper()
+	return startDesktopAwareReleaseServer(t, "linux", "amd64", assets, tmuxAsset, failAsset, "", nil, "")
+}
+
+func startDesktopAwareReleaseServer(t *testing.T, osName, archName string, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, failAsset, desktopAsset string, desktopBytes []byte, desktopSumHex string) *httptest.Server {
+	t.Helper()
 	tarCache := map[string][]byte{}
 	digestCache := map[string]string{}
 	repoTag := map[string]string{}
@@ -133,22 +138,25 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 		}
 		if spec, ok := assets[tool.Repo]; ok {
 			ver := strings.TrimPrefix(spec.version, "v")
-			tarName := strings.NewReplacer("{version}", ver, "{os}", "linux", "{arch}", "amd64").Replace(tool.Tarball)
+			tarName := strings.NewReplacer("{version}", ver, "{os}", osName, "{arch}", archName).Replace(tool.Tarball)
 			register(tool.Repo, ver, tarName, spec.files)
 		}
 	}
 	if spec, ok := assets["shll"]; ok {
-		register(shllSelf.Repo, spec.version, "shll-linux-amd64.tar.gz", spec.files)
+		register(shllSelf.Repo, spec.version, fmt.Sprintf("shll-%s-%s.tar.gz", osName, archName), spec.files)
 	}
 	if spec, ok := assets[releases.GmuxRepo]; ok {
 		ver := strings.TrimPrefix(spec.version, "v")
-		tarName := "gmux-" + ver + "-linux-amd64.tar.gz"
+		tarName := fmt.Sprintf("gmux-%s-%s-%s.tar.gz", ver, osName, archName)
 		register(releases.GmuxRepo, ver, tarName, spec.files)
 	}
 	if tmuxAsset != nil {
 		ver := strings.TrimPrefix(tmuxAsset.version, "v")
-		tarName := "tmux-" + ver + "-linux-amd64.tar.gz"
+		tarName := fmt.Sprintf("tmux-%s-%s-%s.tar.gz", ver, osName, archName)
 		register(releases.TmuxRepo, ver, tarName, tmuxAsset.files)
+	}
+	if desktopAsset != "" {
+		tarCache[desktopAsset] = desktopBytes
 	}
 
 	var srv *httptest.Server
@@ -176,6 +184,9 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 					return
 				}
 				fmt.Fprintf(w, "%s  %s\n", digestCache[tarName], tarName)
+				if repo == releases.GridRepo && desktopAsset != "" && desktopSumHex != "" {
+					fmt.Fprintf(w, "%s  %s\n", desktopSumHex, desktopAsset)
+				}
 				return
 			}
 			if file == failAsset {
@@ -194,10 +205,8 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 	}))
 	t.Cleanup(srv.Close)
 
-	restore := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
-	t.Cleanup(restore)
-	restorePlat := releases.SetPlatformForTest("linux", "amd64")
-	t.Cleanup(restorePlat)
+	t.Cleanup(releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil }))
+	t.Cleanup(releases.SetPlatformForTest(osName, archName))
 	return srv
 }
 
@@ -1110,91 +1119,6 @@ func TestInstall_GridProfilesAndWholeSuiteAutoAdoption(t *testing.T) {
 	})
 }
 
-func startDesktopAwareReleaseServer(t *testing.T, osName, archName string, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, desktopAsset string, desktopBytes []byte, desktopSumHex string) *httptest.Server {
-	t.Helper()
-	tarCache := map[string][]byte{}
-	digestCache := map[string]string{}
-	repoTag := map[string]string{}
-	repoTar := map[string]string{}
-
-	register := func(repo, ver, tarName string, files map[string]string) {
-		data, sum := makeToolTarGz(t, files)
-		tarCache[tarName] = data
-		digestCache[tarName] = sum
-		repoTag[repo] = "v" + strings.TrimPrefix(ver, "v")
-		repoTar[repo] = tarName
-	}
-	for _, tool := range Roster {
-		if !tool.directManaged() {
-			continue
-		}
-		if spec, ok := assets[tool.Repo]; ok {
-			ver := strings.TrimPrefix(spec.version, "v")
-			tarName := strings.NewReplacer("{version}", ver, "{os}", osName, "{arch}", archName).Replace(tool.Tarball)
-			register(tool.Repo, ver, tarName, spec.files)
-		}
-	}
-	if spec, ok := assets["shll"]; ok {
-		register(shllSelf.Repo, spec.version, fmt.Sprintf("shll-%s-%s.tar.gz", osName, archName), spec.files)
-	}
-	if spec, ok := assets[releases.GmuxRepo]; ok {
-		ver := strings.TrimPrefix(spec.version, "v")
-		tarName := fmt.Sprintf("gmux-%s-%s-%s.tar.gz", ver, osName, archName)
-		register(releases.GmuxRepo, ver, tarName, spec.files)
-	}
-	if tmuxAsset != nil {
-		ver := strings.TrimPrefix(tmuxAsset.version, "v")
-		tarName := fmt.Sprintf("tmux-%s-%s-%s.tar.gz", ver, osName, archName)
-		register(releases.TmuxRepo, ver, tarName, tmuxAsset.files)
-	}
-	if desktopAsset != "" {
-		tarCache[desktopAsset] = desktopBytes
-	}
-
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
-		if len(parts) == 4 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "latest" {
-			tag, ok := repoTag[parts[1]]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Location", srv.URL+"/shllai/"+parts[1]+"/releases/tag/"+tag)
-			w.WriteHeader(http.StatusFound)
-			return
-		}
-		if len(parts) == 6 && parts[0] == "shllai" && parts[2] == "releases" && parts[3] == "download" {
-			repo, file := parts[1], parts[5]
-			if file == "checksums.txt" {
-				tarName, ok := repoTar[repo]
-				if !ok {
-					http.NotFound(w, r)
-					return
-				}
-				fmt.Fprintf(w, "%s  %s\n", digestCache[tarName], tarName)
-				if repo == releases.GridRepo && desktopAsset != "" && desktopSumHex != "" {
-					fmt.Fprintf(w, "%s  %s\n", desktopSumHex, desktopAsset)
-				}
-				return
-			}
-			data, ok := tarCache[file]
-			if !ok {
-				http.NotFound(w, r)
-				return
-			}
-			_, _ = w.Write(data)
-			return
-		}
-		http.NotFound(w, r)
-	}))
-	t.Cleanup(srv.Close)
-
-	t.Cleanup(releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil }))
-	t.Cleanup(releases.SetPlatformForTest(osName, archName))
-	return srv
-}
-
 func TestInstall_WholeSuiteGridDesktop(t *testing.T) {
 	t.Run("graphical Linux installs grid-desktop and is idempotent on re-run", func(t *testing.T) {
 		deskBytes := []byte("#!/bin/sh\necho grid-desktop\n")
@@ -1205,7 +1129,7 @@ func TestInstall_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "linux", "amd64", defaultDirectAssets(), &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, deskAsset, deskBytes, deskHex)
+		}, "", deskAsset, deskBytes, deskHex)
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if isRkDesktopProbe(req) {
@@ -1266,7 +1190,7 @@ func TestInstall_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "linux", "amd64", defaultDirectAssets(), &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, deskAsset, deskBytes, strings.Repeat("0", 64))
+		}, "", deskAsset, deskBytes, strings.Repeat("0", 64))
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if isRkDesktopProbe(req) {
@@ -1301,7 +1225,7 @@ func TestInstall_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "linux", "amd64", defaultDirectAssets(), &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, "", nil, "")
+		}, "", "", nil, "")
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if isRkDesktopProbe(req) {
@@ -1333,7 +1257,7 @@ func TestInstall_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "darwin", "arm64", defaultDirectAssets(), &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, dmgAsset, dmgBytes, dmgHex)
+		}, "", dmgAsset, dmgBytes, dmgHex)
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
 			if isRkDesktopProbe(req) {

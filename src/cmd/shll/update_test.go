@@ -2000,7 +2000,7 @@ func TestUpdate_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "linux", "amd64", assets, &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, "grid-desktop-0.2.0-x86_64.AppImage", deskBytesV2, hex.EncodeToString(sumV2[:]))
+		}, "", "grid-desktop-0.2.0-x86_64.AppImage", deskBytesV2, hex.EncodeToString(sumV2[:]))
 
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, wholeSuiteDesktopFake())
@@ -2044,7 +2044,7 @@ func TestUpdate_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "linux", "amd64", assets, &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, "grid-desktop-0.3.0-x86_64.AppImage", deskBytesV3, hex.EncodeToString(sumV3[:]))
+		}, "", "grid-desktop-0.3.0-x86_64.AppImage", deskBytesV3, hex.EncodeToString(sumV3[:]))
 
 		stdout.Reset()
 		stderr.Reset()
@@ -2065,7 +2065,7 @@ func TestUpdate_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "linux", "amd64", assets, &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, "", nil, "")
+		}, "", "", nil, "")
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, wholeSuiteDesktopFake())
 
@@ -2108,7 +2108,7 @@ func TestUpdate_WholeSuiteGridDesktop(t *testing.T) {
 		startDesktopAwareReleaseServer(t, "darwin", "arm64", assets, &fakeAssetSpec{
 			version: testTmuxVersion,
 			files:   map[string]string{"tmux": "tmux"},
-		}, "grid-desktop-0.3.0-arm64.dmg", dmgBytes, hex.EncodeToString(sum[:]))
+		}, "", "grid-desktop-0.3.0-arm64.dmg", dmgBytes, hex.EncodeToString(sum[:]))
 
 		installTmuxPathFake(t, "")
 		installFakeRunner(t, wholeSuiteDesktopFake())

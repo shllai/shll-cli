@@ -164,12 +164,8 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 		if t.Name == gridDesktopToolName {
 			deskSt := probeGridDesktopStatus(env, home)
 			if !deskSt.Installed {
-				if prereqErr := releases.CheckGridDesktopPrereq(env); prereqErr != nil {
-					if errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) || errors.Is(prereqErr, releases.ErrDesktopUnsupportedOS) {
-						skipNotes = append(skipNotes, fmt.Sprintf(delegatedSkipRefusalFmt, gridDesktopToolName, prereqErr))
-					} else {
-						skipNotes = append(skipNotes, fmt.Sprintf(delegatedSkipPrereqFmt, gridDesktopToolName, prereqErr))
-					}
+				if deskSt.RefusalNote != "" {
+					skipNotes = append(skipNotes, fmt.Sprintf(delegatedSkipRefusalFmt, gridDesktopToolName, deskSt.RefusalNote))
 				} else {
 					needGridDesktop = true
 				}
@@ -239,19 +235,10 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	pos := len(reqs)
 	if needGridDesktop {
 		pos++
-		if pos > 1 {
-			fmt.Fprintln(stdout)
-		}
-		printToolHeader(stdout, gridDesktopToolName, pos, total, color)
-		progress.set((pos - 1) * 100 / max(total, 1))
-		res, deskErr := releases.InstallGridDesktop(ctx, env, home, releases.ResolvedDesktopRelease{})
-		if deskErr != nil {
-			anyFailed = true
-			fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, deskErr)
-			progress.errorState(pos * 100 / max(total, 1))
-		} else {
+		if installGridDesktopStep(ctx, env, home, pos, total, progress, stdout, stderr, color) {
 			succeeded++
-			fmt.Fprintf(stdout, "installed %s %s\n", gridDesktopToolName, res.Version)
+		} else {
+			anyFailed = true
 		}
 	}
 	for _, t := range delegatedMissing {
@@ -391,7 +378,7 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 		if !deskSt.Installed {
 			if prereqErr := releases.CheckGridDesktopPrereq(env); prereqErr != nil {
 				if sel.all && errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) {
-					fmt.Fprintf(stdout, "note: %s skipped — %s\n", gridDesktopToolName, prereqErr)
+					fmt.Fprintf(stdout, delegatedSkipRefusalFmt+"\n", gridDesktopToolName, prereqErr)
 				} else {
 					fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, prereqErr)
 					return errSilent
@@ -466,18 +453,10 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 
 	if needDesktop {
 		pos++
-		if pos > 1 {
-			fmt.Fprintln(stdout)
-		}
-		printToolHeader(stdout, gridDesktopToolName, pos, total, color)
-		res, deskErr := releases.InstallGridDesktop(ctx, env, home, releases.ResolvedDesktopRelease{})
-		if deskErr != nil {
-			anyFailed = true
-			fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, deskErr)
-			progress.errorState(pos * 100 / max(total, 1))
-		} else {
+		if installGridDesktopStep(ctx, env, home, pos, total, progress, stdout, stderr, color) {
 			succeeded++
-			fmt.Fprintf(stdout, "installed %s %s\n", gridDesktopToolName, res.Version)
+		} else {
+			anyFailed = true
 		}
 	}
 
@@ -497,6 +476,22 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 		return errSilent
 	}
 	return nil
+}
+
+func installGridDesktopStep(ctx context.Context, env func(string) string, home string, pos, total int, progress *progressReporter, stdout, stderr io.Writer, color bool) bool {
+	if pos > 1 {
+		fmt.Fprintln(stdout)
+	}
+	printToolHeader(stdout, gridDesktopToolName, pos, total, color)
+	progress.set((pos - 1) * 100 / max(total, 1))
+	res, deskErr := releases.InstallGridDesktop(ctx, env, home, releases.ResolvedDesktopRelease{})
+	if deskErr != nil {
+		fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, deskErr)
+		progress.errorState(pos * 100 / max(total, 1))
+		return false
+	}
+	fmt.Fprintf(stdout, "installed %s %s\n", gridDesktopToolName, res.Version)
+	return true
 }
 
 func runGridProfilePostSetup(ctx context.Context, env func(string) string, home string, stdout, stderr io.Writer, opts installOptions, sel gridProfileSelection) {
