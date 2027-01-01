@@ -32,7 +32,7 @@ func newInstallCmd() *cobra.Command {
 		Long: `Install every roster tool that isn't already installed, or install an
 independent Grid profile.
 
-With no arguments, shll install iterates the roster (` + "`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`" + `),
+With no arguments, shll install iterates the roster (` + "`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`" + `),
 and installs ` + "`hexokit-tmux`" + `, the custom ` + "`shllai/tmux`" + ` build (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `), and managed ` + "`shllai/gmux`" + `
 (` + "`libexec/gmux/<ver>/`" + ` + ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `) unconditionally
 (so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid's ` + "`gmux`" + ` engine are active even when stock system
@@ -46,8 +46,10 @@ Independent Grid profiles:
   shll install grid-desktop   packaged Grid desktop app (no local CLI, daemon, gmux, or tmux)
   shll install grid --all     full Grid workstation (grid + gridd + gmux + grid-desktop)
 
-hexokit-desktop delegates to ` + "`hexokit desktop install`" + ` and is skipped cleanly with a note on
-unsupported platforms or headless Linux hosts (no DISPLAY / WAYLAND_DISPLAY).
+grid-desktop is installed on macOS (/Applications/Grid.app) and graphical Linux
+(AppImage), and hexokit-desktop delegates to ` + "`hexokit desktop install`" + `; both are
+skipped cleanly with a note on unsupported platforms or headless Linux hosts
+(no DISPLAY / WAYLAND_DISPLAY).
 
 Tools that are already installed are skipped silently — the command is idempotent
 and safe to re-run.
@@ -156,8 +158,24 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	var delegatedMissing []Tool
 	var skipNotes []string
 	hexokitMissing := false
+	needGridDesktop := false
 
 	for _, t := range suiteTools() {
+		if t.Name == gridDesktopToolName {
+			deskSt := probeGridDesktopStatus(env, home)
+			if !deskSt.Installed {
+				if prereqErr := releases.CheckGridDesktopPrereq(env); prereqErr != nil {
+					if errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) || errors.Is(prereqErr, releases.ErrDesktopUnsupportedOS) {
+						skipNotes = append(skipNotes, fmt.Sprintf(delegatedSkipRefusalFmt, gridDesktopToolName, prereqErr))
+					} else {
+						skipNotes = append(skipNotes, fmt.Sprintf(delegatedSkipPrereqFmt, gridDesktopToolName, prereqErr))
+					}
+				} else {
+					needGridDesktop = true
+				}
+			}
+			continue
+		}
 		if t.delegated() {
 			probe := delegatedInstallStateForHome(ctx, home, t)
 			switch probe.state {
@@ -187,7 +205,7 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 		fmt.Fprintln(stdout, note)
 	}
 
-	if len(directMissing) == 0 && len(delegatedMissing) == 0 {
+	if len(directMissing) == 0 && !needGridDesktop && len(delegatedMissing) == 0 {
 		fmt.Fprintln(stdout, allInstalledMsg)
 		if !opts.dryRun {
 			runPostInstallSetup(ctx, env, stdout, stderr, colorEnabled(stdout), opts.noShellSetup, opts.noAgentSetup)
@@ -196,7 +214,7 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	}
 
 	if opts.dryRun {
-		rows := installDirectPreviewRows(directMissing, delegatedMissing)
+		rows := installDirectPreviewRows(directMissing, delegatedMissing, needGridDesktop)
 		printInstallPreview(stdout, rows)
 		return nil
 	}
@@ -213,9 +231,29 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 	}
 
 	total := len(reqs) + len(delegatedMissing)
+	if needGridDesktop {
+		total++
+	}
 	succeeded, anyFailed := runDirectInstallBatch(ctx, home, reqs, total, progress, stdout, stderr, color)
 
 	pos := len(reqs)
+	if needGridDesktop {
+		pos++
+		if pos > 1 {
+			fmt.Fprintln(stdout)
+		}
+		printToolHeader(stdout, gridDesktopToolName, pos, total, color)
+		progress.set((pos - 1) * 100 / max(total, 1))
+		res, deskErr := releases.InstallGridDesktop(ctx, env, home, releases.ResolvedDesktopRelease{})
+		if deskErr != nil {
+			anyFailed = true
+			fmt.Fprintf(stderr, "shll install: %s: %v\n", gridDesktopToolName, deskErr)
+			progress.errorState(pos * 100 / max(total, 1))
+		} else {
+			succeeded++
+			fmt.Fprintf(stdout, "installed %s %s\n", gridDesktopToolName, res.Version)
+		}
+	}
 	for _, t := range delegatedMissing {
 		probe := delegatedInstallStateForHome(ctx, home, t)
 		if probe.state != installAbsent {
@@ -519,23 +557,41 @@ func runDirectInstallBatch(ctx context.Context, home string, reqs []releases.Ins
 	return runDirectInstallBatchOffset(ctx, home, reqs, 0, total, progress, stdout, stderr, color)
 }
 
-func installDirectPreviewRows(directMissing, delegatedMissing []Tool) []previewRow {
-	var rows []previewRow
+func installDirectPreviewRows(directMissing, delegatedMissing []Tool, needGridDesktop bool) []previewRow {
+	directMap := make(map[string]Tool, len(directMissing))
 	for _, t := range directMissing {
-		cmd := "download " + releases.PlatformTarball(t.Tarball)
-		if strings.Contains(t.Tarball, "{version}") {
-			cmd = fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(t.Tarball, tmuxPreviewVersionPlaceholder), t.Repo)
-		}
-		rows = append(rows, previewRow{
-			label: t.label(),
-			cmd:   cmd,
-		})
+		directMap[t.Name] = t
 	}
+	delegatedMap := make(map[string]Tool, len(delegatedMissing))
 	for _, t := range delegatedMissing {
-		rows = append(rows, previewRow{
-			label: t.Name,
-			cmd:   argvString(t.Install...),
-		})
+		delegatedMap[t.Name] = t
+	}
+	var rows []previewRow
+	for _, t := range suiteTools() {
+		if dt, ok := directMap[t.Name]; ok {
+			cmd := "download " + releases.PlatformTarball(dt.Tarball)
+			if strings.Contains(dt.Tarball, "{version}") {
+				cmd = fmt.Sprintf("download %s (shllai/%s)", releases.PlatformVersionTarball(dt.Tarball, tmuxPreviewVersionPlaceholder), dt.Repo)
+			}
+			rows = append(rows, previewRow{
+				label: dt.label(),
+				cmd:   cmd,
+			})
+			continue
+		}
+		if t.Name == gridDesktopToolName && needGridDesktop {
+			rows = append(rows, previewRow{
+				label: gridDesktopToolName,
+				cmd:   fmt.Sprintf("download grid-desktop (shllai/%s)", releases.GridRepo),
+			})
+			continue
+		}
+		if del, ok := delegatedMap[t.Name]; ok {
+			rows = append(rows, previewRow{
+				label: del.Name,
+				cmd:   argvString(del.Install...),
+			})
+		}
 	}
 	return rows
 }

@@ -4,7 +4,7 @@
 
 [![Latest release](https://img.shields.io/github/v/release/shllai/shll-cli)](https://github.com/shllai/shll-cli/releases) [![Downloads](https://img.shields.io/github/downloads/shllai/shll-cli/total)](https://github.com/shllai/shll-cli/releases) [![Stars](https://img.shields.io/github/stars/shllai/shll-cli?style=social)](https://github.com/shllai/shll-cli/stargazers)
 
-One command to install, update, and shell-wire every tool in the [HexoKit toolkit](https://hexokit.com/toolkit/) (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`, plus managed `hexokit-tmux` and `gmux`). `shll` doesn't replace the per-tool CLIs — it composes them.
+One command to install, update, and shell-wire every tool in the [HexoKit toolkit](https://hexokit.com/toolkit/) (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`, plus managed `hexokit-tmux` and `gmux`). `shll` doesn't replace the per-tool CLIs — it composes them.
 
 ## Install
 
@@ -15,7 +15,7 @@ curl -fsSL https://shll.ai/install | sh          # install the whole toolkit, th
 exec $SHELL                                      # reload so the shell integration takes effect
 ```
 
-The installer sets up shll and the full roster (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`) plus managed `hexokit-tmux` and `gmux` (`gmux` + `gmuxd`). The desktop app is installed where supported.
+The installer sets up shll and the full roster (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`) plus managed `hexokit-tmux` and `gmux` (`gmux` + `gmuxd`). The desktop apps are installed where supported (macOS and graphical Linux; skipped cleanly on headless Linux).
 
 The script preflights what the install needs — git (the Xcode Command Line Tools on macOS), curl, and on macOS tmux — and reports every problem at once with its fix command. On Linux without Homebrew it also checks Homebrew's prerequisites and sudo: on Debian/Ubuntu it installs missing prerequisites itself when sudo is passwordless (otherwise it prints one `sudo apt-get install -y …` line), and since Homebrew's headless installer can't prompt for a sudo password, it stops before Homebrew unless sudo is passwordless or `/home/linuxbrew/.linuxbrew` already exists and is yours — printing the exact commands for either way out. On minimal Ubuntu/Debian images (which ship without curl), run `sudo apt-get install -y curl` first. When Homebrew is absent the script bootstraps it headlessly (official installer, `NONINTERACTIVE=1`) and writes the brew `shellenv` line into your shell startup file (`~/.zshenv` for zsh on Linux, `~/.zprofile` on macOS, `~/.bashrc` / `~/.bash_profile` for bash), above any shll or rk tmux-guard block, so brew and shll resolve in every new shell; an existing Homebrew is used as-is (≥ 6.0.4 required — on 6.0.0–6.0.3, run `brew update` first). It's idempotent — safe to re-run, and a no-op for anything already installed.
 
@@ -48,7 +48,7 @@ shll install --no-agent-setup  # skip the automatic agent-harness wiring
 shll install --dry-run       # preview the brew install plan, change nothing
 ```
 
-Iterates the roster (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`) and provisions `hexokit-tmux` (the custom `shllai/tmux` build) and managed `shllai/gmux` (`gmux` + `gmuxd`) unconditionally alongside direct GitHub Release downloads (`grid` and `gmux` are provisioned even on existing installs). Already-installed tools are skipped silently. `hexokit-desktop` delegates to `hexokit desktop install` (skipped with a note when `hexokit` is missing or the platform is unsupported). Use `shll update` to repair the roster and upgrade installed tools in one run.
+Iterates the roster (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`) and provisions `hexokit-tmux` (the custom `shllai/tmux` build) and managed `shllai/gmux` (`gmux` + `gmuxd`) unconditionally alongside direct GitHub Release downloads (`grid` and `gmux` are provisioned even on existing installs). Already-installed tools are skipped silently. `grid-desktop` is installed on macOS (`/Applications/Grid.app`) and graphical Linux (`AppImage`), and `hexokit-desktop` delegates to `hexokit desktop install`; both are skipped cleanly with a note on unsupported platforms or headless Linux hosts. Use `shll update` to repair the roster and upgrade installed tools in one run.
 
 After the install outcome, `shll install` wires the machine automatically. It runs the equivalent of [`shll setup shell`](#shll-setup-shell--wire-the-rc-file-recommended) (appends the `eval "$(shll shell-init <shell>)"` block to your rc file — sentinel-managed and idempotent, so re-runs are no-ops), then [`shll setup agent --yes`](#shll-setup-agent--wire-agent-harnesses) (places the `shll-toolkit` agent skill and delegates HexoKit's dashboard hooks, forwarding `--yes` so hexokit's hook prompt can't hang an unattended run). Both steps are best-effort: a failure warns and prints that step's manual nudge, and never changes the install's exit code. Neither runs under `--dry-run`. Opt out with `--no-shell-setup` and/or `--no-agent-setup`; after a fresh wire, restart your shell or run `exec $SHELL`.
 
@@ -60,9 +60,9 @@ Each install prints a `[N/M]` progress header, and a timing summary tail closes 
 
 ### `shll uninstall` — remove the toolkit
 
-`shll uninstall` removes the installed Homebrew formulas for the toolkit, including shll itself, in one command. It shows a removal plan and asks for confirmation. Use `--dry-run` to preview or `--yes` to confirm in a script.
+`shll uninstall` removes the managed toolkit (including `grid-desktop` on macOS `/Applications/Grid.app` and Linux, plus any remaining legacy `sahil87/tap/*` Homebrew formulas) and `shll` itself in one command. It shows a removal plan and asks for confirmation. Use `--dry-run` to preview or `--yes` to confirm in a script.
 
-Quit the separately managed desktop app before removing it. On Linux, run `hexokit desktop uninstall` before removing the suite. On macOS, move `HexoKit.app` to the Trash.
+Quit `Grid.app` and the separately managed HexoKit desktop app before removing. For `hexokit-desktop`: on Linux, run `hexokit desktop uninstall` before removing the suite; on macOS, move `HexoKit.app` to the Trash.
 
 ### `shll update` — upgrade everything
 
@@ -73,7 +73,7 @@ shll update hop wt           # install or upgrade only hop and wt
 shll update --dry-run        # preview installs and upgrades
 ```
 
-Runs `brew update --quiet` once. For a Homebrew-managed shll, it establishes trust for shll before reading the refreshed formula, trusts any untrusted tap dependencies, then runs `brew upgrade sahil87/tap/shll`. It rechecks missing tools after the self-upgrade and installs anything still absent, recording per-formula trust where supported. For hexokit-desktop it runs `hexokit desktop install` when the platform and prerequisite checks pass, or prints a skip note.
+Runs `brew update --quiet` once. For a Homebrew-managed shll, it establishes trust for shll before reading the refreshed formula, trusts any untrusted tap dependencies, then runs `brew upgrade sahil87/tap/shll`. It rechecks missing tools after the self-upgrade and installs anything still absent, recording per-formula trust where supported. For `grid-desktop` it installs or updates `Grid.app` / `grid-desktop.AppImage`, and for `hexokit-desktop` it runs `hexokit desktop install` / `update` when platform and prerequisite checks pass, skipping either cleanly with a note on unsupported platforms or headless Linux hosts.
 
 Tools present at the start are upgraded through their **own `update` subcommands**, so post-upgrade steps such as HexoKit's daemon restart still run. shll forwards `--skip-brew-update` when the tool advertises it and uses `brew upgrade` for a Homebrew tool with no `update` subcommand. After a tool fails, shll continues with the remaining steps. Brew and per-tool progress stream to the terminal. After 30 seconds of silence, shll prints a still-waiting line to stderr and backs off between repeats.
 
@@ -153,7 +153,7 @@ eval "$(shll shell-init zsh)"   # in ~/.zshrc
 eval "$(shll shell-init bash)"  # in ~/.bashrc
 ```
 
-The output is the concatenation (in roster order — `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`) of every installed shll tool's own shell-init, with a `# ── <tool> ──` comment separator before each block. What each roster tool is for, and what it adds to your shell:
+The output is the concatenation (in roster order — `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`) of every installed shll tool's own shell-init, with a `# ── <tool> ──` comment separator before each block. What each roster tool is for, and what it adds to your shell:
 
 | Tool | What it's for | What it adds to your shell |
 |------|---------------|----------------------------|

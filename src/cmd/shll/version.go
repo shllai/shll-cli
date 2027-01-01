@@ -152,6 +152,11 @@ func gmuxVersion(ctx context.Context) string {
 // unsupported-platform refusal), a missing line, or the AbsentValue — returns
 // an error, which every caller maps to its not-installed representation.
 //
+// STATELESS DESKTOP SEAM: for grid-desktop there is no CLI `--version` surface
+// (running the Linux AppImage would launch the GUI binary), so it probes
+// statelessly via releases.GridDesktopInstalled(home) and returns a synthetic
+// `<Name> version <ver>` line when present or proc.ErrNotFound when absent.
+//
 // LEGACY-NAME FALLBACK (rk→run-kit→hexokit renames): when the primary probe fails
 // with proc.ErrNotFound ONLY — i.e. `<tool.Name>` is not on PATH — AND the tool
 // declares LegacyNames, it retries each legacy binary name in order so an install
@@ -172,6 +177,13 @@ func probeToolVersionWithName(ctx context.Context, tool Tool) ([]byte, string, e
 	if tool.Probe != nil {
 		out, err := probeDelegatedVersion(ctx, tool)
 		return out, tool.Probe.Argv[0], err
+	}
+	if tool.Name == gridDesktopToolName {
+		home, _ := releases.ManagedHome()
+		if ver, ok := releases.GridDesktopInstalled(home); ok {
+			return []byte(tool.Name + " version " + normalizeVersion(ver) + "\n"), gridDesktopToolName, nil
+		}
+		return nil, gridDesktopToolName, proc.ErrNotFound
 	}
 	names := tool.probeNames()
 	name := names[0]

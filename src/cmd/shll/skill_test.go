@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // skillGlossaryFake builds a fake where the named formulas report installed via the
@@ -826,5 +827,26 @@ func TestSkill_GridDesktopDoesNotLaunchBinary(t *testing.T) {
 		if !strings.Contains(stderr.String(), "desktop application") {
 			t.Errorf("args=%v: stderr = %q, want desktop-application notice", args, stderr.String())
 		}
+	}
+
+	// Bare glossary lists installed grid-desktop statelessly without spawning grid-desktop.
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+	home := t.TempDir()
+	t.Setenv(releases.EnvShllHome, home)
+	seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+		releases.GridDesktopAppImageBin: "appimage",
+	}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+	installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+		if req.Name == gridDesktopToolName {
+			t.Errorf("shll skill bare glossary must never spawn grid-desktop, got %+v", req)
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}})
+	var stdout, stderr bytes.Buffer
+	if err := runSkill(context.Background(), &stdout, &stderr, nil); err != nil {
+		t.Fatalf("runSkill(bare) err = %v, stderr=%s", err, stderr.String())
+	}
+	if !strings.Contains(stdout.String(), gridDesktopToolName) {
+		t.Errorf("bare glossary missing %s when installed:\n%s", gridDesktopToolName, stdout.String())
 	}
 }

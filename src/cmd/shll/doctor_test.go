@@ -458,7 +458,7 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 		t.Errorf("JSON[0].tool = %q, want %q (shll-first)", results[0].Tool, shllSelf.Name)
 	}
 	// The fake's tmux is a system one, so its row keeps the plain name.
-	wantOrder := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "tmux", "gmux", "grid", "hexokit", "hexokit-desktop"}
+	wantOrder := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "tmux", "gmux", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
 	for i, name := range wantOrder {
 		if results[i+1].Tool != name {
 			t.Errorf("JSON[%d].tool = %q, want %q (toolkit order)", i+1, results[i+1].Tool, name)
@@ -1674,6 +1674,102 @@ func TestDoctor_GridProfilesAndAlignment(t *testing.T) {
 		var ec *errExitCode
 		if !errors.As(err, &ec) || ec.code != usageExitCode {
 			t.Fatalf("doctor --all err = %v, want usageExitCode(2)", err)
+		}
+	})
+}
+
+func TestDoctor_WholeSuiteGridDesktopHeadlessAndGraphical(t *testing.T) {
+	t.Run("headless Linux bare doctor reports grid-desktop OK with skip note, explicit doctor grid-desktop FAILs", func(t *testing.T) {
+		t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+		installFakeRunner(t, doctorFake(nil))
+		dir := writeWiredRC(t)
+		env := rcEnv(dir)
+
+		var stdout, stderr bytes.Buffer
+		if err := runDoctor(context.Background(), false, env, &stdout, &stderr); err != nil {
+			t.Fatalf("bare headless doctor err = %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
+		}
+		if !lineHas(stdout.String(), gridDesktopToolName, markerOK) || !lineHas(stdout.String(), gridDesktopToolName, "skipped (") {
+			t.Errorf("expected grid-desktop OK + skipped note on headless Linux:\n%s", stdout.String())
+		}
+
+		// Explicit `shll doctor grid-desktop` on headless Linux still FAILs.
+		stdout.Reset()
+		stderr.Reset()
+		err := runDoctorWithArgs(context.Background(), false, false, env, &stdout, &stderr, []string{gridDesktopToolName})
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("explicit headless doctor grid-desktop err = %v, want errSilent", err)
+		}
+		if !lineHas(stdout.String(), gridDesktopToolName, markerFail) {
+			t.Errorf("expected grid-desktop FAIL on explicit invocation:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("graphical Linux bare doctor FAILs when grid-desktop missing and OK when installed", func(t *testing.T) {
+		t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+		installFakeRunner(t, doctorFake(nil))
+		dir := writeWiredRC(t)
+		baseEnv := rcEnv(dir)
+		env := func(k string) string {
+			if k == "DISPLAY" {
+				return ":0"
+			}
+			return baseEnv(k)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), false, env, &stdout, &stderr)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("graphical doctor missing grid-desktop err = %v, want errSilent", err)
+		}
+		if !lineHas(stdout.String(), gridDesktopToolName, markerFail) || !lineHas(stdout.String(), gridDesktopToolName, suggestGridDesktopMissing) {
+			t.Errorf("expected grid-desktop FAIL + %q:\n%s", suggestGridDesktopMissing, stdout.String())
+		}
+
+		// Seed grid-desktop -> OK.
+		home := filepath.Join(dir, "shll-home")
+		seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+			releases.GridDesktopAppImageBin: "appimage",
+		}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runDoctor(context.Background(), false, env, &stdout, &stderr); err != nil {
+			t.Fatalf("graphical doctor installed grid-desktop err = %v\n%s", err, stdout.String())
+		}
+		if !lineHas(stdout.String(), gridDesktopToolName, markerOK) || !lineHas(stdout.String(), gridDesktopToolName, "v0.2.0") {
+			t.Errorf("expected grid-desktop OK v0.2.0:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("macOS bare doctor reports installed Grid.app OK and missing Grid.app FAIL", func(t *testing.T) {
+		t.Cleanup(releases.SetPlatformForTest("darwin", "arm64"))
+		desktopDir := filepath.Join(t.TempDir(), "Applications")
+		t.Cleanup(releases.SetDesktopDirForTest(desktopDir))
+		installFakeRunner(t, doctorFake(nil))
+		dir := writeWiredRC(t)
+		env := rcEnv(dir)
+
+		var stdout, stderr bytes.Buffer
+		err := runDoctor(context.Background(), false, env, &stdout, &stderr)
+		if !errors.Is(err, errSilent) || !lineHas(stdout.String(), gridDesktopToolName, markerFail) {
+			t.Fatalf("macOS missing Grid.app err=%v stdout:\n%s", err, stdout.String())
+		}
+
+		plist := filepath.Join(desktopDir, releases.GridDesktopAppName, "Contents", "Info.plist")
+		if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(plist, []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.2.0</string></dict></plist>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		stdout.Reset()
+		if err := runDoctor(context.Background(), false, env, &stdout, &stderr); err != nil {
+			t.Fatalf("macOS installed Grid.app err = %v\n%s", err, stdout.String())
+		}
+		if !lineHas(stdout.String(), gridDesktopToolName, markerOK) || !lineHas(stdout.String(), gridDesktopToolName, "v0.2.0") {
+			t.Errorf("expected grid-desktop OK v0.2.0:\n%s", stdout.String())
 		}
 	})
 }

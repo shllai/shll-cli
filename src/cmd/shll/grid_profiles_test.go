@@ -673,6 +673,9 @@ func TestGridProfiles_DesktopCombinationsUpdatesAndFullRemoval(t *testing.T) {
 	if ver, ok := releases.GridDesktopInstalled(home); !ok || ver != "0.3.0" {
 		t.Fatalf("GridDesktopInstalled = (%q, %v), want 0.3.0", ver, ok)
 	}
+	if !strings.Contains(stdout.String(), "What changed:") || !strings.Contains(stdout.String(), "grid-desktop 0.2.0 -> 0.3.0") {
+		t.Errorf("expected grid-desktop bump in What changed digest:\n%s", stdout.String())
+	}
 	if ver, ok := releases.GridInstalled(home); !ok || ver != "0.2.0" {
 		t.Fatalf("grid CLI should stay at 0.2.0: (%q, %v)", ver, ok)
 	}

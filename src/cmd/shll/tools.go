@@ -322,17 +322,19 @@ func printAliasNotices(stdout io.Writer, aliased []string) {
 }
 
 // Roster is the hardcoded HexoKit toolkit list. Order matters: the small tools
-// lead, then grid, and HexoKit closes the list with its desktop app directly
-// after it (hexokit-desktop delegates to hexokit's `hexokit desktop …`
-// subcommands, so it MUST follow hexokit).
+// lead, then the Grid suite (grid, grid-desktop), and HexoKit closes the list
+// with its desktop app directly after it (hexokit-desktop delegates to hexokit's
+// `hexokit desktop …` subcommands, so it MUST follow hexokit).
 //
 // Every roster-driven surface inherits this order from the single slice, and
 // toolkitOrder derives the full order (with managed tmux, ManagedEngines and
 // GridProfiles) from it — no surface hardcodes a second order. uninstall walks
 // it in reverse. The order is output coherence, not correctness.
 //
-// hexokit-desktop is the roster's first DELEGATED (non-brew) entry: it carries no
-// Formula — install/update delegate to `hexokit desktop install`/`hexokit desktop
+// grid-desktop is a direct-release desktop artifact managed via internal/releases
+// (Grid.app on macOS, AppImage on graphical Linux, skipped cleanly on headless
+// Linux). hexokit-desktop is the roster's DELEGATED (non-brew) entry: it carries
+// no Formula — install/update delegate to `hexokit desktop install`/`hexokit desktop
 // update` (Constitution III/IV — wrap, don't reinvent), and its installed-probe
 // parses the `Installed:` line of `hexokit desktop status`. Its dependency on
 // hexokit is expressed as a runtime probe + this roster adjacency only
@@ -347,7 +349,8 @@ var Roster = []Tool{
 	{Name: "tu", Formula: formulaPrefix + "tu", ShellInit: []string{"tu", "shell-init", shellPlaceholder}, Update: []string{"tu", "update"}, Repo: "tu", Tarball: "tu-go-{os}-{arch}.tar.gz", Binaries: []string{"tu"}, Symlinks: []string{"tu"}, Description: "Token-usage tracker for AI coding CLIs", SkillHint: "AI token-usage tracking"},
 	{Name: "hop", Formula: formulaPrefix + "hop", ShellInit: []string{"hop", "shell-init", shellPlaceholder}, Update: []string{"hop", "update"}, Repo: "hop", Tarball: "hop-{os}-{arch}.tar.gz", Binaries: []string{"hop"}, Symlinks: []string{"hop"}, Description: "Fast directory/project jumping across worktrees", SkillHint: "directory/project jumping"},
 	{Name: releases.GridBinaryName, Update: []string{releases.GridBinaryName, "update"}, Repo: releases.GridRepo, Tarball: releases.GridTarballPattern, Binaries: []string{releases.GridBinaryName}, Symlinks: []string{releases.GridBinaryName}, PostUpdate: []string{releases.GridBinaryName, "update", postSwapFlag}, Description: "Grid — mixed-surface workspace dashboard on gmux (side-by-side with HexoKit)", SkillHint: "grid workspaces"},
-	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", Aliases: []string{"xk"}, LegacyNames: []string{"rk", "run-kit"}, Tarball: "hexokit-{os}-{arch}.tar.gz", Binaries: []string{"hexokit"}, Symlinks: []string{"hexokit", "xk", "rk", "run-kit"}, PostUpdate: []string{"hexokit", "update", "--post-swap"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `xk code exec` (`xk` short alias; `rk` stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Also use proactively to display visuals in a browser, to proxy a local http port, to push a notification, to run VS Code commands with `xk code exec`, or to drive/screenshot the host GUI (`gui`). The user may view this session remotely via HexoKit's web dashboard — before opening any file or local port in a browser, read `shll skill hexokit`; same before publishing an artifact or hosted page. For a HexoKit tutorial, tour, or onboarding, read `shll skill hexokit tutorial`; for saving/handing over context, scheduling/reminders, or restoring sessions, read `shll skill hexokit` + `context`/`cron`/`restore`."},
+	gridDesktopTool,
+	{Name: "hexokit", Formula: formulaPrefix + "hexokit", ShellInit: []string{"hexokit", "shell-init", shellPlaceholder}, Update: []string{"hexokit", "update"}, Repo: "hexokit", Aliases: []string{"xk"}, LegacyNames: []string{"rk", "run-kit"}, Tarball: "hexokit-{os}-{arch}.tar.gz", Binaries: []string{"hexokit"}, Symlinks: []string{"hexokit", "xk", "rk", "run-kit"}, PostUpdate: []string{"hexokit", "update", "--post-swap"}, Description: "HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user, push notifications, and run VS Code palette commands in its code editor via `xk code exec` (`xk` short alias; `rk` stays as an alias)", SkillHint: "tmux sessions", ProactiveHint: "Use proactively to display visuals in a browser, to proxy a local http port, to push a notification, to run VS Code commands with `xk code exec`, or to drive/screenshot the host GUI (`gui`). When viewed remotely via HexoKit's web dashboard, before opening any file or local port in a browser, read `shll skill hexokit`; same before publishing an artifact or hosted page. For tutorial, tour, or onboarding, read `shll skill hexokit tutorial`; for saving/handing over context, scheduling/reminders, or restoring sessions, read `shll skill hexokit` + `context`/`cron`/`restore`."},
 	{Name: hexokitDesktopToolName, Update: []string{hexokitToolName, "desktop", "update"}, Install: []string{hexokitToolName, "desktop", "install"}, Probe: &ToolProbe{Argv: []string{hexokitToolName, "desktop", "status"}, LinePrefix: "Installed:", AbsentValue: "not installed"}, Repo: "hexokit", Description: "HexoKit desktop viewer shell — companion app for macOS and graphical Linux, managed via `hexokit desktop install`/`hexokit desktop update`", SkillHint: "desktop viewer shell"},
 }
 
@@ -397,13 +400,14 @@ var (
 	gridDesktopTool = Tool{
 		Name:        gridDesktopToolName,
 		Repo:        releases.GridRepo,
-		Description: "grid-desktop — packaged Grid desktop app (macOS Grid.app / Linux AppImage)",
+		Description: "Grid desktop app — packaged companion app for macOS (Grid.app) and graphical Linux (AppImage)",
+		SkillHint:   "Grid desktop app",
 	}
 )
 
 // GridProfiles holds the additional independent Grid install profile
-// descriptors (`gridd`, `grid-desktop`) outside the 9-tool Roster.
-var GridProfiles = []Tool{griddTool, gridDesktopTool}
+// descriptor (`gridd`) outside the 10-tool Roster.
+var GridProfiles = []Tool{griddTool}
 
 // tmuxDisplayName is what shll calls its managed shllai/tmux build, so it is not
 // mistaken for stock tmux. Display only: binary, paths, repo and manifest key
@@ -491,7 +495,7 @@ const shllSelfDescription = "the manager for the HexoKit toolkit"
 // the toolkit as a family (`list`, `doctor`, `install`; `version`/`update`
 // already lead with shll via their own self-handling). Each such command PREPENDS
 // this descriptor, rendering shll FIRST, then the Roster
-// (`shll, fab-kit, gig, wt, idea, tu, hop, grid, hexokit, hexokit-desktop`).
+// (`shll, fab-kit, gig, wt, idea, tu, hop, grid, grid-desktop, hexokit, hexokit-desktop`).
 //
 // It reuses the Tool struct shape but is deliberately NOT a Roster entry: Roster
 // is the *managed sub-tool* list (Constitution III — Tool Roster Source of Truth),

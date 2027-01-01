@@ -10,7 +10,7 @@ readonly SYSTEM_PATH="/usr/bin:/bin"
 readonly DEMO_TERM="xterm-256color"
 readonly DEMO_LANG="C.UTF-8"
 readonly COMMAND_LIMIT="10s"
-FAKE_TOOLS=(brew hexokit rk run-kit hexokit-desktop grid gridd gmux fab-kit fab gig wt idea tu hop)
+FAKE_TOOLS=(brew hexokit rk run-kit hexokit-desktop grid gridd grid-desktop gmux fab-kit fab gig wt idea tu hop)
 readonly FAKE_TOOLS
 
 usage_error() {

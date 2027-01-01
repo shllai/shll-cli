@@ -3,7 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1943,6 +1946,223 @@ func TestUpdate_GridProfilesValidationAndAlignment(t *testing.T) {
 		}
 		if ver, ok := releases.GriddInstalled(home); !ok || ver != "0.1.0" {
 			t.Fatalf("prior matched pair corrupted: (%q, %v)", ver, ok)
+		}
+	})
+}
+
+func TestUpdate_WholeSuiteGridDesktop(t *testing.T) {
+	setupSuiteAtVersion := func(t *testing.T, home string, assets map[string]fakeAssetSpec) {
+		t.Helper()
+		seedDirectInstall(t, home, shllSelf.Name, "0.9.0", map[string]string{"shll": "shll"}, shllSelf.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		seedManagedGmux(t, home, testGmuxVersion)
+		for _, tool := range Roster {
+			if !tool.directManaged() {
+				continue
+			}
+			spec := assets[tool.Repo]
+			seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+		}
+	}
+
+	wholeSuiteDesktopFake := func() *fakeRunner {
+		return &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" {
+				return proc.Result{ExitCode: 0}
+			}
+			if filepath.Base(req.Name) == releases.GridBinaryName {
+				return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == releases.GmuxBinaryName {
+				return proc.Result{Stdout: []byte("gmux version v" + testGmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == "tmux" {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			return proc.Result{Stdout: []byte(filepath.Base(req.Name) + " v1.0.0\n")}
+		}}
+	}
+
+	t.Run("graphical Linux installs and upgrades grid-desktop and records What changed digest", func(t *testing.T) {
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+		defer restoreCL()
+
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll"}}
+		assets["grid"] = fakeAssetSpec{version: "0.2.0", files: map[string]string{"grid": "grid-0.2.0"}}
+		deskBytesV2 := []byte("#!/bin/sh\necho 0.2.0\n")
+		sumV2 := sha256.Sum256(deskBytesV2)
+		startDesktopAwareReleaseServer(t, "linux", "amd64", assets, &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "grid-desktop-0.2.0-x86_64.AppImage", deskBytesV2, hex.EncodeToString(sumV2[:]))
+
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, wholeSuiteDesktopFake())
+
+		baseEnv, dir := installWiredEnvDir(t)
+		env := withReexecEnv(func(k string) string {
+			if k == "DISPLAY" {
+				return ":0"
+			}
+			return baseEnv(k)
+		})
+		home := filepath.Join(dir, "shll-home")
+		setupSuiteAtVersion(t, home, assets)
+
+		// Dry-run previews grid-desktop install.
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, true, nil); err != nil {
+			t.Fatalf("dry-run err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "grid-desktop") || !strings.Contains(stdout.String(), "grid-desktop-0.2.0-x86_64.AppImage") {
+			t.Errorf("dry-run missing grid-desktop preview:\n%s", stdout.String())
+		}
+
+		// Live bare update installs grid-desktop and includes it in What changed.
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("bare update install err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GridDesktopInstalled(home); !ok || ver != "0.2.0" {
+			t.Fatalf("GridDesktopInstalled = (%q, %v), want (0.2.0, true)", ver, ok)
+		}
+		if !strings.Contains(stdout.String(), "What changed:") || !strings.Contains(stdout.String(), "grid-desktop installed 0.2.0") {
+			t.Errorf("expected grid-desktop installed in What changed digest:\n%s", stdout.String())
+		}
+
+		// Bump grid + grid-desktop to 0.3.0 and verify bare update upgrades and records bump in digest.
+		assets["grid"] = fakeAssetSpec{version: "0.3.0", files: map[string]string{"grid": "grid-0.3.0"}}
+		deskBytesV3 := []byte("#!/bin/sh\necho 0.3.0\n")
+		sumV3 := sha256.Sum256(deskBytesV3)
+		startDesktopAwareReleaseServer(t, "linux", "amd64", assets, &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "grid-desktop-0.3.0-x86_64.AppImage", deskBytesV3, hex.EncodeToString(sumV3[:]))
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("bare update upgrade err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GridDesktopInstalled(home); !ok || ver != "0.3.0" {
+			t.Fatalf("GridDesktopInstalled = (%q, %v), want (0.3.0, true)", ver, ok)
+		}
+		if !strings.Contains(stdout.String(), "What changed:") || !strings.Contains(stdout.String(), "grid-desktop 0.2.0 -> 0.3.0") {
+			t.Errorf("expected grid-desktop 0.2.0 -> 0.3.0 in What changed digest:\n%s", stdout.String())
+		}
+	})
+
+	t.Run("headless Linux skips grid-desktop in bare update but fails fast on targeted grid-desktop", func(t *testing.T) {
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll"}}
+		startDesktopAwareReleaseServer(t, "linux", "amd64", assets, &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "", nil, "")
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, wholeSuiteDesktopFake())
+
+		baseEnv, dir := installWiredEnvDir(t)
+		env := withReexecEnv(baseEnv)
+		home := filepath.Join(dir, "shll-home")
+		setupSuiteAtVersion(t, home, assets)
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("headless bare update err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "note: grid-desktop skipped") {
+			t.Errorf("expected grid-desktop skip note:\n%s", stdout.String())
+		}
+
+		// Explicit `shll update grid-desktop` on headless Linux still fails fast.
+		stdout.Reset()
+		stderr.Reset()
+		err := runUpdate(context.Background(), env, &stdout, &stderr, false, []string{"grid-desktop"})
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("explicit headless grid-desktop update err = %v, want errSilent", err)
+		}
+		if !strings.Contains(stderr.String(), "shll update: grid-desktop:") {
+			t.Errorf("expected grid-desktop error on stderr:\n%s", stderr.String())
+		}
+	})
+
+	t.Run("macOS updates Grid.app in bare update and records digest", func(t *testing.T) {
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		restoreCL := changelog.SetTransportForTest(clSrv.URL, clSrv.Client())
+		defer restoreCL()
+
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll"}}
+		assets["grid"] = fakeAssetSpec{version: "0.3.0", files: map[string]string{"grid": "grid-0.3.0"}}
+		dmgBytes := []byte("fake-dmg-0.3.0")
+		sum := sha256.Sum256(dmgBytes)
+		startDesktopAwareReleaseServer(t, "darwin", "arm64", assets, &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "grid-desktop-0.3.0-arm64.dmg", dmgBytes, hex.EncodeToString(sum[:]))
+
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, wholeSuiteDesktopFake())
+
+		desktopDir := filepath.Join(t.TempDir(), "Applications")
+		t.Cleanup(releases.SetDesktopDirForTest(desktopDir))
+		// Seed existing Grid.app 0.2.0
+		oldPlist := filepath.Join(desktopDir, releases.GridDesktopAppName, "Contents", "Info.plist")
+		if err := os.MkdirAll(filepath.Dir(oldPlist), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(oldPlist, []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.2.0</string></dict></plist>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		mountPoint := filepath.Join(t.TempDir(), "Volumes", "Grid")
+		t.Cleanup(releases.SetDesktopRunnerForTest(func(_ context.Context, name string, args ...string) ([]byte, []byte, int, error) {
+			switch name {
+			case "hdiutil":
+				if len(args) > 0 && args[0] == "attach" {
+					plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>system-entities</key><array><dict><key>mount-point</key><string>%s</string></dict></array></dict></plist>`, mountPoint)
+					return []byte(plist), nil, 0, nil
+				}
+				return nil, nil, 0, nil
+			case "codesign":
+				return nil, nil, 0, nil
+			case "ditto":
+				dst := args[1]
+				plistPath := filepath.Join(dst, "Contents", "Info.plist")
+				if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
+					return nil, nil, 1, err
+				}
+				plist := `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.3.0</string></dict></plist>`
+				return nil, nil, 0, os.WriteFile(plistPath, []byte(plist), 0o644)
+			}
+			return nil, nil, 1, errors.New("unexpected command")
+		}))
+
+		baseEnv, dir := installWiredEnvDir(t)
+		env := withReexecEnv(baseEnv)
+		home := filepath.Join(dir, "shll-home")
+		setupSuiteAtVersion(t, home, assets)
+		// Seed grid at 0.3.0 so only grid-desktop upgrades 0.2.0 -> 0.3.0.
+		seedManagedGrid(t, home, "0.3.0")
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), env, &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("macOS bare update err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GridDesktopInstalled(home); !ok || ver != "0.3.0" {
+			t.Fatalf("GridDesktopInstalled(darwin) = (%q, %v), want (0.3.0, true)", ver, ok)
+		}
+		if !strings.Contains(stdout.String(), "What changed:") || !strings.Contains(stdout.String(), "grid-desktop 0.2.0 -> 0.3.0") {
+			t.Errorf("expected grid-desktop 0.2.0 -> 0.3.0 in What changed digest:\n%s", stdout.String())
 		}
 	})
 }

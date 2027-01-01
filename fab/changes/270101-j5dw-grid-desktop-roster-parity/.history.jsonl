@@ -1,0 +1,19 @@
+{"action":"enter","driver":"fab-proceed","event":"stage-transition","stage":"intake","ts":"2027-01-01T20:58:13Z"}
+{"args":"Promote grid-desktop into whole-suite Roster alongside hexokit-desktop so bare shll install, update, doctor, list, check-updates, and uninstall treat HexoKit and Grid suites equally","cmd":"fab-proceed","event":"command","ts":"2027-01-01T20:58:13Z"}
+{"delta":"+0.0","event":"confidence","score":5,"trigger":"calc-score","ts":"2027-01-01T20:59:16Z"}
+{"action":"exit","duration_s":63,"event":"stage-transition","stage":"intake","state":"ready","ts":"2027-01-01T20:59:16Z"}
+{"cmd":"fab-fff","event":"command","ts":"2027-01-01T20:59:36Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"apply","ts":"2027-01-01T20:59:42Z"}
+{"action":"start","cli":"pi","effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"d757b595","rung":"pane","stage":"apply","ts":"2027-01-01T21:01:13Z"}
+{"action":"done","event":"task","task":"T001","ts":"2027-01-01T21:04:32Z"}
+{"action":"done","event":"task","task":"T002","ts":"2027-01-01T21:04:57Z"}
+{"action":"done","event":"task","task":"T003","ts":"2027-01-01T21:05:18Z"}
+{"action":"done","event":"task","task":"T004","ts":"2027-01-01T21:05:35Z"}
+{"action":"done","event":"task","task":"T005","ts":"2027-01-01T21:05:49Z"}
+{"action":"done","event":"task","task":"T006","ts":"2027-01-01T21:06:01Z"}
+{"action":"done","event":"task","task":"T007","ts":"2027-01-01T21:06:54Z"}
+{"action":"done","event":"task","task":"T008","ts":"2027-01-01T21:08:37Z"}
+{"action":"done","event":"task","task":"T009","ts":"2027-01-01T21:11:28Z"}
+{"action":"end","cli":"pi","duration_s":618,"effort":"high","event":"dispatch","kind":"fresh","model":"google-vertex/gemini-4-hydrogen","run":"d757b595","rung":"pane","stage":"apply","state":"done","ts":"2027-01-01T21:11:31Z"}
+{"action":"exit","driver":"fab-fff","duration_s":722,"event":"stage-transition","stage":"apply","state":"done","ts":"2027-01-01T21:11:44Z"}
+{"action":"enter","driver":"fab-fff","event":"stage-transition","stage":"review","ts":"2027-01-01T21:11:44Z"}
