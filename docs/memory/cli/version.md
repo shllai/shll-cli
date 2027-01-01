@@ -18,11 +18,11 @@ wt              v0.1.0
 idea            not installed
 tu              v0.1.0
 hop             v0.1.0
-hexokit-tmux    3.8a-hk1
 gmux            v0.1.0
 grid            v0.1.0
 gridd           not installed
 grid-desktop    not installed
+hexokit-tmux    3.8a-hk1
 hexokit         v0.1.0
 hexokit-desktop v0.1.0
 ```

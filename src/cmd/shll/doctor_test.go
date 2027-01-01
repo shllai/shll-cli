@@ -458,7 +458,7 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 		t.Errorf("JSON[0].tool = %q, want %q (shll-first)", results[0].Tool, shllSelf.Name)
 	}
 	// The fake's tmux is a system one, so its row keeps the plain name.
-	wantOrder := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "tmux", "gmux", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
+	wantOrder := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "gmux", "grid", "grid-desktop", "tmux", "hexokit", "hexokit-desktop"}
 	for i, name := range wantOrder {
 		if results[i+1].Tool != name {
 			t.Errorf("JSON[%d].tool = %q, want %q (toolkit order)", i+1, results[i+1].Tool, name)

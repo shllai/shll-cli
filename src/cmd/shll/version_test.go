@@ -108,11 +108,11 @@ func TestVersion_AllInstalled(t *testing.T) {
 		{"idea", "v0.1.0"},
 		{"tu", "v0.1.0"},
 		{"hop", "v0.1.0"},
-		{"hexokit-tmux", notInstalledLabel},
 		{"gmux", "v0.1.4"},
 		{"grid", "v0.1.0"},
 		{"gridd", "v0.2.0"},
 		{"grid-desktop", "v0.2.0"},
+		{"hexokit-tmux", notInstalledLabel},
 		{"hexokit", "v0.1.0"},
 		{"hexokit-desktop", "v0.1.0"},
 	}

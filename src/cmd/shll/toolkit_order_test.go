@@ -41,8 +41,8 @@ func nothingOnPathFake() *fakeRunner {
 
 func TestMutatingCommandsFollowToolkitOrder(t *testing.T) {
 	// Toolkit order without the opt-in Grid profiles (headless skips grid-desktop).
-	suite := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "hexokit", "hexokit-desktop"}
-	suiteWithDesktop := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
+	suite := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "gmux", "grid", "hexokit-tmux", "hexokit", "hexokit-desktop"}
+	suiteWithDesktop := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "gmux", "grid", "grid-desktop", "hexokit-tmux", "hexokit", "hexokit-desktop"}
 
 	t.Run("install preview", func(t *testing.T) {
 		installTmuxPathFake(t, "")
@@ -152,7 +152,7 @@ func TestMutatingCommandsFollowToolkitOrder(t *testing.T) {
 		if err := runUninstall(context.Background(), strings.NewReader(""), &stdout, &stderr, true, false, nil); err != nil {
 			t.Fatalf("runUninstall --dry-run err = %v, stderr: %s", err, stderr.String())
 		}
-		want := []string{"hexokit", "grid-desktop", "grid", "gmux", "hexokit-tmux", "hop", "tu", "idea", "wt", "gig", "fab-kit", "shll"}
+		want := []string{"hexokit", "hexokit-tmux", "grid-desktop", "grid", "gmux", "hop", "tu", "idea", "wt", "gig", "fab-kit", "shll"}
 		var got []string
 		for _, label := range previewOrder(stdout.String()) {
 			if slices.Contains(want, label) {
