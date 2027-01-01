@@ -179,16 +179,16 @@ wt               v0.0.5
 idea             v0.0.2
 tu               v0.4.13
 hop              v0.1.5
-hexokit-tmux     3.8a-hk8
 gmux             v0.1.4
 grid             v0.1.0
 gridd            not installed
 grid-desktop     not installed
+hexokit-tmux     3.8a-hk8
 hexokit          v1.5.3
 hexokit-desktop  not installed
 ```
 
-One row for `shll` itself, then `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `hexokit-tmux`, `gmux`, `grid`, `gridd`, `grid-desktop`, `hexokit`, and `hexokit-desktop`. Uninstalled tools render as `not installed`; `hexokit-tmux` reports only shll's own tmux build, never a system tmux. Each tool's `--version` call has a 2-second timeout, so one hung tool can't block the dump — a timeout also shows as `not installed`. Drop the whole block into a bug report.
+One row for `shll` itself, then `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `gmux`, `grid`, `gridd`, `grid-desktop`, `hexokit-tmux`, `hexokit`, and `hexokit-desktop`. Uninstalled tools render as `not installed`; `hexokit-tmux` reports only shll's own tmux build, never a system tmux. Each tool's `--version` call has a 2-second timeout, so one hung tool can't block the dump — a timeout also shows as `not installed`. Drop the whole block into a bug report.
 
 ### `shll list` — the toolkit roster
 

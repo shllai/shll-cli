@@ -151,7 +151,7 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	// One row per tool: shll first, then the suite in toolkit order.
-	wantNames := []string{"shll", "fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
+	wantNames := []string{"shll", "fab-kit", "gig", "wt", "idea", "tu", "hop", "gmux", "grid", "grid-desktop", "hexokit-tmux", "hexokit", "hexokit-desktop"}
 	if len(lines) != len(wantNames) {
 		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(wantNames), out)
 	}

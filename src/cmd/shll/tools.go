@@ -424,21 +424,24 @@ var tmuxTool = Tool{
 }
 
 // toolkitOrder is the one order every command shows the toolkit in (shll itself
-// always comes first and is not included): the Roster, with managed tmux and
-// ManagedEngines directly before grid and GridProfiles directly after it.
-// Commands take their own subset via toolkitTools and never place these entries
-// themselves.
+// always comes first and is not included): the Roster, with ManagedEngines
+// directly before grid, GridProfiles directly after grid, and managed tmux
+// directly before hexokit so the Grid family and HexoKit family each stay
+// grouped (engine → CLI → daemon → desktop). Commands take their own subset
+// via toolkitTools and never place these entries themselves.
 func toolkitOrder() []Tool {
 	order := make([]Tool, 0, len(Roster)+len(ManagedEngines)+len(GridProfiles)+1)
 	for _, t := range Roster {
-		if t.Name != gridToolName {
+		switch t.Name {
+		case gridToolName:
+			order = append(order, ManagedEngines...)
 			order = append(order, t)
-			continue
+			order = append(order, GridProfiles...)
+		case hexokitToolName:
+			order = append(order, tmuxTool, t)
+		default:
+			order = append(order, t)
 		}
-		order = append(order, tmuxTool)
-		order = append(order, ManagedEngines...)
-		order = append(order, t)
-		order = append(order, GridProfiles...)
 	}
 	return order
 }

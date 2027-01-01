@@ -74,11 +74,11 @@ wt               v0.0.5
 idea             v0.0.2
 tu               v0.4.13
 hop              v0.1.5
-hexokit-tmux     3.8a-hk8
 gmux             v0.1.4
 grid             v0.1.0
 gridd            not installed
 grid-desktop     not installed
+hexokit-tmux     3.8a-hk8
 hexokit          v1.5.3
 hexokit-desktop  not installed
 ```

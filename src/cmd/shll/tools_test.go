@@ -700,7 +700,7 @@ func TestGridProfiles_ParseAndResolveTargets(t *testing.T) {
 
 // TestToolkitOrder pins the one order every command shows the toolkit in.
 func TestToolkitOrder(t *testing.T) {
-	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "gridd", "grid-desktop", "hexokit", "hexokit-desktop"}
+	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "gmux", "grid", "gridd", "grid-desktop", "hexokit-tmux", "hexokit", "hexokit-desktop"}
 	var got []string
 	for _, tool := range toolkitOrder() {
 		got = append(got, tool.label())

@@ -113,9 +113,9 @@ The `Tool` struct carries direct-release packaging fields (`Tarball`, `Prereleas
 
 Every command that lists or walks the toolkit uses one order, after the `shll` self entry:
 
-`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `hexokit-tmux`, `gmux`, `grid`, `gridd`, `grid-desktop`, `hexokit`, `hexokit-desktop`
+`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `gmux`, `grid`, `gridd`, `grid-desktop`, `hexokit-tmux`, `hexokit`, `hexokit-desktop`
 
-`Roster` declares `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`. `toolkitOrder()` (`src/cmd/shll/tools.go`) derives the full order from it: at the `grid` entry it inserts `tmuxTool` and `ManagedEngines` before and `GridProfiles` (`gridd`) after (placing `gridd` directly before `grid-desktop`). `TestRosterOrder` and `TestToolkitOrder` pin both. The small tools lead, then the Grid stack, and HexoKit closes with its desktop app directly after it. The order is output coherence, not correctness; `uninstall` walks it in reverse.
+`Roster` declares `fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`. `toolkitOrder()` (`src/cmd/shll/tools.go`) derives the full order from it: at the `grid` entry it inserts `ManagedEngines` (`gmux`) before and `GridProfiles` (`gridd`) after (placing `gridd` directly before `grid-desktop`), and at the `hexokit` entry it inserts `tmuxTool` (`hexokit-tmux`) before `hexokit`. `TestRosterOrder` and `TestToolkitOrder` pin both. The small tools lead, then the Grid family (`gmux`, `grid`, `gridd`, `grid-desktop`), and the HexoKit family (`hexokit-tmux`, `hexokit`, `hexokit-desktop`) closes the list. The order is output coherence, not correctness; `uninstall` walks it in reverse.
 
 | Helper | Members, in toolkit order |
 |---|---|
@@ -242,8 +242,8 @@ Every command that meaningfully shows the toolkit renders **shll FIRST, then the
 
 ### One derived toolkit order
 
-**Decision**: Derive the full order in `tools.go` by placing tmux and `ManagedEngines` before the `grid` roster entry and `GridProfiles` after it.
-**Why**: Engines and profiles stay outside `Roster`, while every command shares one order that cannot drift.
+**Decision**: Derive the full order in `tools.go` by placing `ManagedEngines` (`gmux`) before `grid`, `GridProfiles` (`gridd`) after `grid`, and `tmuxTool` (`hexokit-tmux`) before `hexokit`.
+**Why**: Engines and profiles stay outside `Roster`, every command shares one order that cannot drift, and the Grid family (`gmux`, `grid`, `gridd`, `grid-desktop`) and HexoKit family (`hexokit-tmux`, `hexokit`, `hexokit-desktop`) each stay grouped together.
 **Rejected**: Per-command ordering (drifts and scatters the output); moving profiles into `Roster` (breaks headless `doctor` and server-only installs).
 *Introduced by*: 261231-0s8l-reorder-roster-rename-desktop
 

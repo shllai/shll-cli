@@ -20,17 +20,17 @@ wt              OK    v1.4.0   wired
 idea            OK    v0.3.1
 tu              WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $SHELL'
 hop             FAIL           run 'shll install'
-hexokit-tmux    OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
 gmux            OK    v0.1.4   shll-managed
 grid            OK    v0.2.0   shll-managed
 grid-desktop    OK             skipped (grid-desktop requires a graphical display on Linux (set DISPLAY or WAYLAND_DISPLAY))
+hexokit-tmux    OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
 hexokit         OK    v3.0.0   wired
 hexokit-desktop FAIL           run 'hexokit desktop install'
 
 4 of 12 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
-- Ordering is **shll-first, then `suiteTools()` in [toolkit order](/cli/commands.md#the-toolkit-order)**, each row built by `evaluateSuiteTool`. The `gmux`, `grid`, `grid-desktop`, and tmux rows sit between `hop` and `hexokit`, and `hexokit-desktop` is last.
+- Ordering is **shll-first, then `suiteTools()` in [toolkit order](/cli/commands.md#the-toolkit-order)**, each row built by `evaluateSuiteTool`. The Grid family (`gmux`, `grid`, `grid-desktop`) sits after `hop`, followed by the HexoKit family (`hexokit-tmux`, `hexokit`, `hexokit-desktop`).
 - **tmux row name (`evaluateTmux`).** `hexokit-tmux` when the reported tmux is shll-managed, or when none is installed (suggestion `run 'shll install'`); `tmux` when reporting a system tmux, including one below the 3.8 floor.
 - **The problem-count denominator is every rendered row, `shll`, `hexokit-tmux`, and `gmux` included.** The denominator is `len(results)`.
 - The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK tmux row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `grid` or `gmux` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
