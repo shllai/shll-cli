@@ -1,0 +1,58 @@
+id: j5dw
+name: 270101-j5dw-grid-desktop-roster-parity
+created: 2027-01-01T20:58:13Z
+created_by: sahil-noon
+change_type: feat
+issues: []
+progress:
+    intake: done
+    apply: done
+    review: done
+    hydrate: done
+    ship: done
+    review-pr: pending
+plan:
+    generated: true
+    task_count: 9
+    acceptance_count: 14
+    acceptance_completed: 14
+confidence:
+    certain: 8
+    confident: 0
+    tentative: 0
+    unresolved: 0
+    score: 5.0
+    fuzzy: true
+    dimensions:
+        signal: 85.6
+        reversibility: 87.5
+        competence: 93.8
+        disambiguation: 91.3
+stage_metrics:
+    intake: {started_at: "2027-01-01T20:58:13Z", driver: fab-proceed, iterations: 1, completed_at: "2027-01-01T20:59:42Z", first_started_at: "2027-01-01T20:58:13Z", active_s: 63}
+    apply: {started_at: "2027-01-01T21:19:21Z", driver: fab-fff, iterations: 2, completed_at: "2027-01-01T21:21:04Z", first_started_at: "2027-01-01T20:59:42Z", active_s: 825}
+    review: {started_at: "2027-01-01T21:21:04Z", driver: fab-fff, iterations: 2, completed_at: "2027-01-01T21:22:11Z", first_started_at: "2027-01-01T21:11:44Z", active_s: 524}
+    hydrate: {started_at: "2027-01-01T21:22:11Z", driver: fab-fff, iterations: 1, completed_at: "2027-01-01T21:25:05Z", first_started_at: "2027-01-01T21:22:11Z", active_s: 174}
+    ship: {started_at: "2027-01-01T21:25:05Z", driver: fab-fff, iterations: 1, completed_at: "2027-01-01T21:27:50Z", first_started_at: "2027-01-01T21:25:05Z", active_s: 165}
+prs:
+    - https://github.com/shllai/shll-cli/pull/168
+change_type_source: explicit
+base_branch: main
+true_impact:
+    added: 1447
+    deleted: 193
+    net: 1254
+    excluding:
+        added: 953
+        deleted: 131
+        net: 822
+    tests:
+        added: 743
+        deleted: 28
+        net: 715
+    computed_at: "2027-01-01T21:27:50Z"
+    computed_at_stage: ship
+summary: Promote grid-desktop to Roster with headless-safe install/update/doctor and macOS/Linux uninstall parity
+# base_branch: written by /git-branch or /fab-new when the change's branch is created (no placeholder here).
+# true_impact: lazily created on first stage-finish that computes it (no placeholder here).
+last_updated: 2027-01-01T21:27:50Z

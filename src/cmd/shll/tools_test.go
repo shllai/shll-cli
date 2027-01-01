@@ -20,7 +20,7 @@ import (
 // contract — a comment cannot fail CI, so this test guards against an
 // accidental reorder.
 func TestRosterOrder(t *testing.T) {
-	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "grid", "hexokit", "hexokit-desktop"}
+	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
 	if len(Roster) != len(want) {
 		t.Fatalf("len(Roster) = %d, want %d", len(Roster), len(want))
 	}
@@ -131,6 +131,15 @@ func TestRosterDirectPackagingSpecs(t *testing.T) {
 			}
 			continue
 		}
+		if tool.Name == gridDesktopToolName {
+			if tool.brewManaged() || tool.delegated() || tool.directManaged() {
+				t.Errorf("grid-desktop must be desktop-release-managed (brewManaged=%v delegated=%v directManaged=%v)", tool.brewManaged(), tool.delegated(), tool.directManaged())
+			}
+			if tool.Repo != releases.GridRepo || tool.SkillHint == "" || tool.Description == "" {
+				t.Errorf("grid-desktop Repo/SkillHint/Description incomplete: %+v", tool)
+			}
+			continue
+		}
 		if tool.Tarball != wantTarball[tool.Name] {
 			t.Errorf("%s Tarball = %q, want %q", tool.Name, tool.Tarball, wantTarball[tool.Name])
 		}
@@ -178,10 +187,10 @@ func TestShllSelf_Descriptor(t *testing.T) {
 
 func TestShllSelf_NotInRoster(t *testing.T) {
 	// The descriptor must NOT have leaked into Roster (Constitution III +
-	// roster-order invariant). Roster stays exactly the 9 managed sub-tools
-	// (7 legacy brew-capable + direct-only grid + delegated hexokit-desktop).
-	if len(Roster) != 9 {
-		t.Errorf("len(Roster) = %d, want 9 (managed sub-tools only)", len(Roster))
+	// roster-order invariant). Roster stays exactly the 10 managed sub-tools
+	// (7 legacy brew-capable + direct-only grid + grid-desktop + delegated hexokit-desktop).
+	if len(Roster) != 10 {
+		t.Errorf("len(Roster) = %d, want 10 (managed sub-tools only)", len(Roster))
 	}
 	if rosterHas(shllTargetToken) {
 		t.Error("shll must NOT be a Roster entry")
@@ -503,13 +512,13 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 		want []string
 	}{
 		{"install", newInstallCmd().Long, []string{
-			"(`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`)",
+			"(`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`)",
 		}},
 		{"update", newUpdateCmd().Long, []string{
 			"Valid targets are shll, fab-kit, gig, wt, idea, tu, hop, gmux, grid, gridd, grid-desktop, hexokit, hexokit-desktop.",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
-			"(`hexokit`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`)",
+			"(`hexokit`, `grid-desktop`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`)",
 		}},
 	}
 	for _, c := range cases {
@@ -626,13 +635,14 @@ func TestSkill_ResolvesGridAndGmux(t *testing.T) {
 }
 
 func TestGridProfiles_ParseAndResolveTargets(t *testing.T) {
-	if len(Roster) != 9 {
-		t.Fatalf("len(Roster) = %d, want 9", len(Roster))
+	if len(Roster) != 10 {
+		t.Fatalf("len(Roster) = %d, want 10", len(Roster))
 	}
-	for _, name := range []string{griddToolName, gridDesktopToolName} {
-		if rosterHas(name) {
-			t.Errorf("%q must not be in Roster", name)
-		}
+	if !rosterHas(gridDesktopToolName) {
+		t.Errorf("%q must be in Roster", gridDesktopToolName)
+	}
+	if rosterHas(griddToolName) {
+		t.Errorf("%q must not be in Roster", griddToolName)
 	}
 
 	selected, self, _, err := resolveTargets([]string{gridDesktopToolName, griddToolName, gridToolName})

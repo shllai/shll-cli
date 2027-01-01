@@ -76,11 +76,12 @@ func newUninstallCmd() *cobra.Command {
 		Long: `Uninstall the HexoKit toolkit or an independent Grid profile.
 
 With no arguments, shll uninstall removes every direct-installed roster tool
-(` + "`hexokit`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`" + `), ` + "`hexokit-tmux`" + ` and
+(` + "`hexokit`, `grid-desktop`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`" + `), ` + "`hexokit-tmux`" + ` and
 managed ` + "`gmux`" + ` (` + "`gmux`" + `, ` + "`gmuxd`" + `, when installed under shll's managed root),
-managed Linux ` + "`grid-desktop`" + `, and ` + "`shll`" + ` itself. When Homebrew is present and legacy
-` + "`sahil87/tap/*`" + ` formulas remain installed, those are removed too. The HexoKit desktop
-app is managed separately. ` + desktopUninstallGuidance + `
+including managed ` + "`grid-desktop`" + ` on both macOS (` + "`/Applications/Grid.app`" + `) and Linux,
+and ` + "`shll`" + ` itself. When Homebrew is present and legacy ` + "`sahil87/tap/*`" + ` formulas remain
+installed, those are removed too. Quit ` + "`Grid.app`" + ` first if running. The HexoKit
+desktop app is managed separately. ` + desktopUninstallGuidance + `
 
 Independent Grid profiles:
   shll uninstall grid           remove standalone Grid CLI (retained if gridd is installed)
@@ -295,8 +296,24 @@ func directUninstallTarget(home string, t Tool) (uninstallTarget, bool) {
 		target.symlinks = []string{releases.GridBinaryName, releases.GriddBinaryName}
 		extraPresent = releases.GriddLinkPresent(home)
 	case gridDesktopToolName:
-		target.symlinks = []string{releases.GridDesktopName}
-		binary = releases.GridDesktopAppImageBin
+		if ver, ok := releases.GridDesktopInstalled(home); ok {
+			return uninstallTarget{
+				tool:       t,
+				version:    ver,
+				isDirect:   true,
+				isDesktop:  true,
+				previewCmd: fmt.Sprintf("remove %s", releases.GridDesktopPath(home)),
+			}, true
+		}
+		if _, err := os.Stat(releases.ToolLibexecDir(home, releases.GridDesktopName)); err == nil {
+			return uninstallTarget{
+				tool:       t,
+				isDirect:   true,
+				isDesktop:  true,
+				previewCmd: fmt.Sprintf("remove %s", releases.ToolLibexecDir(home, releases.GridDesktopName)),
+			}, true
+		}
+		return uninstallTarget{}, false
 	}
 	if ver, ok := releases.InstalledVersion(home, t.Name, binary); ok {
 		target.version = ver
@@ -389,21 +406,8 @@ func runGridProfileUninstall(stdin io.Reader, stdout, stderr io.Writer, home str
 	gridTool, _ := rosterTool(gridToolName)
 
 	if sel.gridDesktop {
-		if deskVer, ok := releases.GridDesktopInstalled(home); ok {
-			targets = append(targets, uninstallTarget{
-				tool:       gridDesktopTool,
-				version:    deskVer,
-				isDirect:   true,
-				isDesktop:  true,
-				previewCmd: fmt.Sprintf("remove %s", releases.GridDesktopPath(home)),
-			})
-		} else if _, err := os.Stat(releases.ToolLibexecDir(home, releases.GridDesktopName)); err == nil {
-			targets = append(targets, uninstallTarget{
-				tool:       gridDesktopTool,
-				isDirect:   true,
-				isDesktop:  true,
-				previewCmd: fmt.Sprintf("remove %s", releases.ToolLibexecDir(home, releases.GridDesktopName)),
-			})
+		if target, ok := directUninstallTarget(home, gridDesktopTool); ok {
+			targets = append(targets, target)
 		}
 	}
 

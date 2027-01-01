@@ -143,7 +143,9 @@ is on PATH, (2) it reports a version, (3) for legacy Homebrew /Cellar/ installs
 only, whether its formula is trusted (direct GitHub Release installs verify
 SHA256 digests and skip brew trust), and (4) — for tools that ship shell
 integration (wt, tu, hop, hexokit) — shll's composed shell-init eval block is
-present in your rc file. hexokit-desktop is checked through ` + "`hexokit desktop status`" + `.
+present in your rc file. hexokit-desktop is checked through ` + "`hexokit desktop status`" + `,
+and grid-desktop is checked statelessly on macOS (/Applications/Grid.app) and
+graphical Linux (skipped cleanly as OK on headless Linux in whole-suite mode).
 doctor also checks that tmux >= 3.8, grid (+ gridd alignment when active), and
 gmux (+ gmuxd when managed) are available (reporting version, source: system or
 shll-managed, PATH shadow collisions, and hexokit_features when supported).
@@ -216,7 +218,7 @@ func runDoctorWithArgs(ctx context.Context, jsonOut, all bool, env func(string) 
 	results := []doctorResult{shllDoctorResult(env)}
 	anyFail := false
 	for _, tool := range suiteTools() {
-		res := evaluateSuiteTool(ctx, home, tool, fact, trust)
+		res := evaluateSuiteTool(ctx, env, home, tool, fact, trust)
 		if res.Status == markerFail {
 			anyFail = true
 		}
@@ -227,7 +229,7 @@ func runDoctorWithArgs(ctx context.Context, jsonOut, all bool, env func(string) 
 }
 
 // evaluateSuiteTool picks the check for one whole-suite row.
-func evaluateSuiteTool(ctx context.Context, home string, tool Tool, fact wiringFact, trust trustFact) doctorResult {
+func evaluateSuiteTool(ctx context.Context, env func(string) string, home string, tool Tool, fact wiringFact, trust trustFact) doctorResult {
 	switch {
 	case tool.Name == tmuxTool.Name:
 		return evaluateTmux(ctx, home)
@@ -237,6 +239,8 @@ func evaluateSuiteTool(ctx context.Context, home string, tool Tool, fact wiringF
 		return evaluateDelegatedTool(ctx, tool)
 	case tool.Name == gridToolName:
 		return evaluateGrid(ctx, home)
+	case tool.Name == gridDesktopToolName:
+		return evaluateGridDesktop(env, home, true)
 	default:
 		return evaluateTool(ctx, home, tool, fact, trust)
 	}
@@ -263,7 +267,7 @@ func runGridProfileDoctor(ctx context.Context, jsonOut bool, env func(string) st
 		appendRes(evaluateGridd(ctx, home))
 	}
 	if sel.gridDesktop {
-		appendRes(evaluateGridDesktop(env, home))
+		appendRes(evaluateGridDesktop(env, home, sel.all))
 	}
 	return emitDoctorResults(stdout, stderr, jsonOut, results, anyFail)
 }
@@ -792,9 +796,16 @@ func evaluateGridd(ctx context.Context, home string) doctorResult {
 	}
 }
 
-func evaluateGridDesktop(env func(string) string, home string) doctorResult {
+func evaluateGridDesktop(env func(string) string, home string, allowHeadlessSkip bool) doctorResult {
 	st := probeGridDesktopStatus(env, home)
 	if !st.Installed {
+		if allowHeadlessSkip && st.RefusalNote != "" {
+			return doctorResult{
+				Tool:       releases.GridDesktopName,
+				Status:     markerOK,
+				Suggestion: fmt.Sprintf("skipped (%s)", st.RefusalNote),
+			}
+		}
 		sug := suggestGridDesktopMissing
 		if st.RefusalNote != "" {
 			sug = fmt.Sprintf("not installed (%s)", st.RefusalNote)

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/shllai/shll-cli/internal/proc"
+	"github.com/shllai/shll-cli/internal/releases"
 )
 
 // listFake constructs a fakeRunner for `shll list`'s install probe. The probe is
@@ -36,6 +37,20 @@ func listFake(installed map[string]bool) *fakeRunner {
 	}}
 }
 
+// setupListGridDesktop isolates SHLL_HOME and optionally seeds grid-desktop
+// statelessly on disk (since toolInstalled never spawns grid-desktop --version).
+func setupListGridDesktop(t *testing.T, installed bool) {
+	t.Helper()
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+	home := t.TempDir()
+	t.Setenv(releases.EnvShllHome, home)
+	if installed {
+		seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+			releases.GridDesktopAppImageBin: "appimage",
+		}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+	}
+}
+
 // allInstalled returns an install map marking every roster tool installed.
 func allInstalled() map[string]bool {
 	m := make(map[string]bool, len(Roster))
@@ -46,11 +61,18 @@ func allInstalled() map[string]bool {
 }
 
 func TestList_AllInstalled(t *testing.T) {
-	installFakeRunner(t, listFake(allInstalled()))
+	setupListGridDesktop(t, true)
+	f := listFake(allInstalled())
+	installFakeRunner(t, f)
 
 	var stdout bytes.Buffer
 	if err := runList(context.Background(), &stdout, false); err != nil {
 		t.Fatalf("runList err = %v", err)
+	}
+	for _, req := range f.recordedCalls() {
+		if req.Name == gridDesktopToolName {
+			t.Errorf("shll list must probe grid-desktop statelessly, but invoked %+v", req)
+		}
 	}
 	lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
 	// One shll-first row plus one row per roster tool.
@@ -85,7 +107,8 @@ func TestList_AllInstalled(t *testing.T) {
 }
 
 func TestList_SomeMissing(t *testing.T) {
-	// Everything installed except run-kit. Its PATH probe (and the legacy `rk`
+	setupListGridDesktop(t, true)
+	// Everything installed except hexokit. Its PATH probe (and the legacy `rk`
 	// fallback, also absent from the map) both fail → missing marker.
 	installed := allInstalled()
 	installed["hexokit"] = false
@@ -120,6 +143,7 @@ func TestList_SomeMissing(t *testing.T) {
 }
 
 func TestList_RepoLinks(t *testing.T) {
+	setupListGridDesktop(t, true)
 	installFakeRunner(t, listFake(allInstalled()))
 
 	var stdout bytes.Buffer
@@ -148,7 +172,8 @@ func TestList_RepoLinks(t *testing.T) {
 }
 
 func TestList_JSON(t *testing.T) {
-	// run-kit missing, the rest installed, so `installed` is exercised in both states.
+	setupListGridDesktop(t, true)
+	// hexokit missing, the rest installed, so `installed` is exercised in both states.
 	installed := allInstalled()
 	installed["hexokit"] = false
 	installFakeRunner(t, listFake(installed))
@@ -235,6 +260,7 @@ func TestList_JSON(t *testing.T) {
 }
 
 func TestList_NoANSI_Plain(t *testing.T) {
+	setupListGridDesktop(t, true)
 	installFakeRunner(t, listFake(allInstalled()))
 
 	var stdout bytes.Buffer
@@ -249,6 +275,7 @@ func TestList_NoANSI_Plain(t *testing.T) {
 }
 
 func TestList_Order(t *testing.T) {
+	setupListGridDesktop(t, true)
 	installFakeRunner(t, listFake(allInstalled()))
 
 	// JSON path: index-paired to the live Roster, so a future reorder moves

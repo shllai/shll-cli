@@ -917,3 +917,77 @@ func TestUninstall_GridProfilesAndRetention(t *testing.T) {
 		}
 	})
 }
+
+func TestUninstall_WholeSuiteGridDesktopMacOSAndLinux(t *testing.T) {
+	t.Run("bare uninstall removes Grid.app on macOS", func(t *testing.T) {
+		t.Cleanup(releases.SetPlatformForTest("darwin", "arm64"))
+		desktopDir := filepath.Join(t.TempDir(), "Applications")
+		t.Cleanup(releases.SetDesktopDirForTest(desktopDir))
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		appDir := filepath.Join(desktopDir, releases.GridDesktopAppName)
+		plist := filepath.Join(appDir, "Contents", "Info.plist")
+		if err := os.MkdirAll(filepath.Dir(plist), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(plist, []byte(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>0.2.0</string></dict></plist>`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{dryRun: true}, nil); err != nil {
+			t.Fatalf("dry-run err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "grid-desktop") || !strings.Contains(stdout.String(), appDir) {
+			t.Errorf("dry-run preview missing Grid.app:\n%s", stdout.String())
+		}
+		if _, ok := releases.GridDesktopInstalled(home); !ok {
+			t.Fatal("dry-run removed Grid.app")
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{yes: true}, nil); err != nil {
+			t.Fatalf("uninstall --yes err = %v, stderr=%s", err, stderr.String())
+		}
+		if _, ok := releases.GridDesktopInstalled(home); ok {
+			t.Fatal("Grid.app should be removed by bare shll uninstall")
+		}
+		if _, err := os.Stat(appDir); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("Grid.app directory still exists: %v", err)
+		}
+	})
+
+	t.Run("bare uninstall removes grid-desktop on Linux", func(t *testing.T) {
+		t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
+		home := t.TempDir()
+		t.Setenv(releases.EnvShllHome, home)
+		installFakeRunner(t, &fakeRunner{respond: func(proc.Request) proc.Result {
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+		seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+			releases.GridDesktopAppImageBin: "appimage",
+		}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
+
+		var stdout, stderr bytes.Buffer
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{dryRun: true}, nil); err != nil {
+			t.Fatalf("dry-run err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "remove "+releases.GridDesktopPath(home)) {
+			t.Errorf("dry-run preview missing grid-desktop path:\n%s", stdout.String())
+		}
+
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUninstallWithOptions(context.Background(), strings.NewReader(""), &stdout, &stderr, uninstallOptions{yes: true}, nil); err != nil {
+			t.Fatalf("uninstall --yes err = %v, stderr=%s", err, stderr.String())
+		}
+		if _, ok := releases.GridDesktopInstalled(home); ok {
+			t.Fatal("grid-desktop should be removed by bare shll uninstall")
+		}
+	})
+}

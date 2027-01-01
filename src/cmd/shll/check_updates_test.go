@@ -151,7 +151,7 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	out := stdout.String()
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	// One row per tool: shll first, then the suite in toolkit order.
-	wantNames := []string{"shll", "fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "hexokit", "hexokit-desktop"}
+	wantNames := []string{"shll", "fab-kit", "gig", "wt", "idea", "tu", "hop", "hexokit-tmux", "gmux", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
 	if len(lines) != len(wantNames) {
 		t.Fatalf("line count = %d, want %d. output:\n%s", len(lines), len(wantNames), out)
 	}
@@ -185,7 +185,7 @@ func TestCheckUpdates_ReleasedHappyPathTable(t *testing.T) {
 	}
 	// Not installed in this fake (hexokit-desktop: the delegated probe can't reach
 	// it), so the version column carries the label.
-	for _, name := range []string{"hexokit-desktop", "gig", "idea"} {
+	for _, name := range []string{"grid-desktop", "hexokit-desktop", "gig", "idea"} {
 		if !strings.Contains(rows[name], notInstalledLabel) {
 			t.Errorf("%s row = %q, want %q", name, rows[name], notInstalledLabel)
 		}

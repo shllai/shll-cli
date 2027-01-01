@@ -114,8 +114,11 @@ up best-effort with ` + "`brew uninstall --ignore-dependencies`" + `, runs shell
 automatically (unless ` + "`--no-shell-setup`" + ` is passed) so ` + "`shll/bin`" + ` is persisted
 on ` + "`PATH`" + ` ahead of ` + "`eval \"$(shll shell-init ...)\"`" + `, and prints a shell-reload hint.
 
-hexokit-desktop delegates to ` + "`hexokit desktop install`" + ` or ` + "`hexokit desktop update`" + ` and is skipped
-cleanly with a note when unsupported or on headless Linux hosts.
+grid-desktop is installed or updated on macOS (/Applications/Grid.app) and
+graphical Linux (AppImage), and hexokit-desktop delegates to
+` + "`hexokit desktop install`" + ` or ` + "`hexokit desktop update`" + `; in whole-suite runs
+both are skipped cleanly with a note on unsupported platforms or headless Linux
+hosts.
 
 When agent skills were previously placed, shll runs ` + "`shll setup agent --yes`" + ` at
 the end to refresh them (or pass ` + "`--setup`" + ` to run full shell + agent setup).
@@ -241,7 +244,9 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	griddSelected := false
 	gridDesktopSelected := false
 	gmuxSelected := false
-	if !wholeRoster {
+	if wholeRoster {
+		gridDesktopSelected = true
+	} else {
 		for _, t := range selected {
 			switch t.Name {
 			case gridToolName:
@@ -402,7 +407,8 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	desktopNeedsSwap := false
 	if gridDesktopSelected {
 		if prereqErr := releases.CheckGridDesktopPrereq(env); prereqErr != nil {
-			if opts.all && errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) {
+			if (wholeRoster && (errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux) || errors.Is(prereqErr, releases.ErrDesktopUnsupportedOS))) ||
+				(opts.all && errors.Is(prereqErr, releases.ErrDesktopHeadlessLinux)) {
 				skipNotes = append(skipNotes, fmt.Sprintf("note: %s skipped — %s", gridDesktopToolName, prereqErr))
 			} else {
 				fmt.Fprintf(stderr, "shll update: %s: %v\n", gridDesktopToolName, prereqErr)
@@ -623,6 +629,11 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 			action := "updated"
 			if desktopBeforeVer == "" {
 				action = "installed"
+				if v := changelog.NormalizeVer(res.Version); v != "" {
+					changes = append(changes, versionChange{tool: gridDesktopToolName, new: v})
+				}
+			} else if bump, changed := makeBump(gridDesktopToolName, releases.GridRepo, desktopBeforeVer, res.Version); changed {
+				changes = append(changes, bump)
 			}
 			fmt.Fprintf(stdout, "%s %s %s\n", action, gridDesktopToolName, res.Version)
 		}
@@ -714,6 +725,9 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		fmt.Fprintln(stdout)
 		printSummaryTail(stdout, succeeded, total, nowFunc().Sub(start), color)
 	}
+	slices.SortStableFunc(changes, func(a, b versionChange) int {
+		return cmp.Compare(toolkitRank(a.tool), toolkitRank(b.tool))
+	})
 	printUpdateDigest(ctx, stdout, changes, color)
 	printUpdateNextSteps(stdout, nextSteps)
 
@@ -971,7 +985,32 @@ func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, s
 	installCount := 0
 	updateCount := 0
 
+	gridDesktopRank := toolkitRank(gridDesktopToolName)
+	desktopRowEmitted := false
+	emitDesktopRow := func() {
+		if !desktopNeedsSwap || desktopRowEmitted {
+			return
+		}
+		desktopRowEmitted = true
+		if desktopBeforeVer == "" {
+			installCount++
+			rows = append(rows, previewRow{
+				label: gridDesktopToolName,
+				cmd:   fmt.Sprintf("download %s (%s)", desktopResolved.AssetName, desktopResolved.Version),
+			})
+		} else {
+			updateCount++
+			rows = append(rows, previewRow{
+				label: gridDesktopToolName,
+				cmd:   fmt.Sprintf("download %s (%s -> %s)", desktopResolved.AssetName, desktopBeforeVer, desktopResolved.Version),
+			})
+		}
+	}
+
 	for _, sw := range swaps {
+		if desktopNeedsSwap && !desktopRowEmitted && toolkitRank(sw.tool.Name) > gridDesktopRank {
+			emitDesktopRow()
+		}
 		if sw.beforeVer == "" {
 			installCount++
 			rows = append(rows, previewRow{
@@ -993,21 +1032,7 @@ func previewDirectUpdate(ctx context.Context, env func(string) string, stdout, s
 		}
 	}
 
-	if desktopNeedsSwap {
-		if desktopBeforeVer == "" {
-			installCount++
-			rows = append(rows, previewRow{
-				label: gridDesktopToolName,
-				cmd:   fmt.Sprintf("download %s (%s)", desktopResolved.AssetName, desktopResolved.Version),
-			})
-		} else {
-			updateCount++
-			rows = append(rows, previewRow{
-				label: gridDesktopToolName,
-				cmd:   fmt.Sprintf("download %s (%s -> %s)", desktopResolved.AssetName, desktopBeforeVer, desktopResolved.Version),
-			})
-		}
-	}
+	emitDesktopRow()
 
 	for _, t := range delegated {
 		probe := delegatedInstallStateForHome(ctx, home, t)

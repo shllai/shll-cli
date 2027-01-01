@@ -115,6 +115,11 @@ type fakeAssetSpec struct {
 // optional tmux release on repo "tmux").
 func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, failAsset string) *httptest.Server {
 	t.Helper()
+	return startDesktopAwareReleaseServer(t, "linux", "amd64", assets, tmuxAsset, failAsset, "", nil, "")
+}
+
+func startDesktopAwareReleaseServer(t *testing.T, osName, archName string, assets map[string]fakeAssetSpec, tmuxAsset *fakeAssetSpec, failAsset, desktopAsset string, desktopBytes []byte, desktopSumHex string) *httptest.Server {
+	t.Helper()
 	tarCache := map[string][]byte{}
 	digestCache := map[string]string{}
 	repoTag := map[string]string{}
@@ -133,22 +138,25 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 		}
 		if spec, ok := assets[tool.Repo]; ok {
 			ver := strings.TrimPrefix(spec.version, "v")
-			tarName := strings.NewReplacer("{version}", ver, "{os}", "linux", "{arch}", "amd64").Replace(tool.Tarball)
+			tarName := strings.NewReplacer("{version}", ver, "{os}", osName, "{arch}", archName).Replace(tool.Tarball)
 			register(tool.Repo, ver, tarName, spec.files)
 		}
 	}
 	if spec, ok := assets["shll"]; ok {
-		register(shllSelf.Repo, spec.version, "shll-linux-amd64.tar.gz", spec.files)
+		register(shllSelf.Repo, spec.version, fmt.Sprintf("shll-%s-%s.tar.gz", osName, archName), spec.files)
 	}
 	if spec, ok := assets[releases.GmuxRepo]; ok {
 		ver := strings.TrimPrefix(spec.version, "v")
-		tarName := "gmux-" + ver + "-linux-amd64.tar.gz"
+		tarName := fmt.Sprintf("gmux-%s-%s-%s.tar.gz", ver, osName, archName)
 		register(releases.GmuxRepo, ver, tarName, spec.files)
 	}
 	if tmuxAsset != nil {
 		ver := strings.TrimPrefix(tmuxAsset.version, "v")
-		tarName := "tmux-" + ver + "-linux-amd64.tar.gz"
+		tarName := fmt.Sprintf("tmux-%s-%s-%s.tar.gz", ver, osName, archName)
 		register(releases.TmuxRepo, ver, tarName, tmuxAsset.files)
+	}
+	if desktopAsset != "" {
+		tarCache[desktopAsset] = desktopBytes
 	}
 
 	var srv *httptest.Server
@@ -176,6 +184,9 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 					return
 				}
 				fmt.Fprintf(w, "%s  %s\n", digestCache[tarName], tarName)
+				if repo == releases.GridRepo && desktopAsset != "" && desktopSumHex != "" {
+					fmt.Fprintf(w, "%s  %s\n", desktopSumHex, desktopAsset)
+				}
 				return
 			}
 			if file == failAsset {
@@ -194,10 +205,8 @@ func startReleaseServer(t *testing.T, assets map[string]fakeAssetSpec, tmuxAsset
 	}))
 	t.Cleanup(srv.Close)
 
-	restore := releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil })
-	t.Cleanup(restore)
-	restorePlat := releases.SetPlatformForTest("linux", "amd64")
-	t.Cleanup(restorePlat)
+	t.Cleanup(releases.SetTransportForTest(srv.URL, srv.Client(), func(context.Context, time.Duration) error { return nil }))
+	t.Cleanup(releases.SetPlatformForTest(osName, archName))
 	return srv
 }
 
@@ -378,12 +387,16 @@ func TestInstall_InstallsManagedTmuxUnconditionallyOverSystem38(t *testing.T) {
 }
 
 func TestInstall_AllAlreadyInstalled(t *testing.T) {
+	t.Cleanup(releases.SetPlatformForTest("linux", "amd64"))
 	installTmuxPathFake(t, "/usr/bin/tmux")
 	env, dir := installWiredEnvDir(t)
 	home := filepath.Join(dir, "shll-home")
 	seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
 	seedManagedGmux(t, home, testGmuxVersion)
 	seedManagedGrid(t, home, testGridVersion)
+	seedDirectInstall(t, home, releases.GridDesktopName, "0.2.0", map[string]string{
+		releases.GridDesktopAppImageBin: "appimage",
+	}, []releases.SymlinkSpec{{LinkName: releases.GridDesktopName, TargetBin: releases.GridDesktopAppImageBin}})
 
 	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
 		if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
@@ -1102,6 +1115,210 @@ func TestInstall_GridProfilesAndWholeSuiteAutoAdoption(t *testing.T) {
 		}
 		if _, ok := releases.InstalledVersion(home, "tmux", "tmux"); ok {
 			t.Fatal("shll install grid must not install tmux")
+		}
+	})
+}
+
+func TestInstall_WholeSuiteGridDesktop(t *testing.T) {
+	t.Run("graphical Linux installs grid-desktop and is idempotent on re-run", func(t *testing.T) {
+		deskBytes := []byte("#!/bin/sh\necho grid-desktop\n")
+		sum := sha256.Sum256(deskBytes)
+		deskHex := hex.EncodeToString(sum[:])
+		deskAsset := "grid-desktop-" + testGridVersion + "-x86_64.AppImage"
+
+		startDesktopAwareReleaseServer(t, "linux", "amd64", defaultDirectAssets(), &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "", deskAsset, deskBytes, deskHex)
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		baseEnv, dir := installWiredEnvDir(t)
+		env := func(k string) string {
+			if k == "DISPLAY" {
+				return ":0"
+			}
+			return baseEnv(k)
+		}
+		home := filepath.Join(dir, "shll-home")
+
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("runInstall err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GridDesktopInstalled(home); !ok || ver != testGridVersion {
+			t.Fatalf("GridDesktopInstalled = (%q, %v), want (%s, true)", ver, ok, testGridVersion)
+		}
+		if !strings.Contains(stdout.String(), "installed grid-desktop "+testGridVersion) {
+			t.Errorf("expected installed grid-desktop output:\n%s", stdout.String())
+		}
+
+		// Re-run is idempotent: skips silently and prints All shll tools already installed.
+		stdout.Reset()
+		stderr.Reset()
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && len(req.Args) == 1 && req.Args[0] == "-V" {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == releases.GmuxBinaryName {
+				return proc.Result{Stdout: []byte("gmux version v" + testGmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == releases.GridBinaryName {
+				return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
+			}
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{Stdout: []byte(req.Name + " v1.0.0\n")}
+		}})
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("re-run err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), allInstalledMsg) {
+			t.Errorf("expected %q on idempotent re-run:\n%s", allInstalledMsg, stdout.String())
+		}
+	})
+
+	t.Run("graphical Linux fails closed on checksum mismatch", func(t *testing.T) {
+		deskBytes := []byte("corrupted-appimage")
+		deskAsset := "grid-desktop-" + testGridVersion + "-x86_64.AppImage"
+		startDesktopAwareReleaseServer(t, "linux", "amd64", defaultDirectAssets(), &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "", deskAsset, deskBytes, strings.Repeat("0", 64))
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		baseEnv, dir := installWiredEnvDir(t)
+		env := func(k string) string {
+			if k == "DISPLAY" {
+				return ":0"
+			}
+			return baseEnv(k)
+		}
+		home := filepath.Join(dir, "shll-home")
+
+		var stdout, stderr bytes.Buffer
+		err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("expected fail-closed errSilent on checksum mismatch, got %v", err)
+		}
+		if _, ok := releases.GridDesktopInstalled(home); ok {
+			t.Fatal("grid-desktop must not be installed on checksum mismatch")
+		}
+		if !strings.Contains(stderr.String(), "shll install: grid-desktop:") {
+			t.Errorf("expected grid-desktop error on stderr:\n%s", stderr.String())
+		}
+	})
+
+	t.Run("headless Linux skips grid-desktop cleanly with note", func(t *testing.T) {
+		startDesktopAwareReleaseServer(t, "linux", "amd64", defaultDirectAssets(), &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "", "", nil, "")
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("headless runInstall err = %v, stderr=%s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "note: grid-desktop skipped") {
+			t.Errorf("expected grid-desktop skip note:\n%s", stdout.String())
+		}
+		if _, ok := releases.GridDesktopInstalled(home); ok {
+			t.Fatal("grid-desktop should not be installed on headless Linux")
+		}
+	})
+
+	t.Run("macOS installs Grid.app and fails closed on codesign failure", func(t *testing.T) {
+		dmgBytes := []byte("fake-dmg")
+		sum := sha256.Sum256(dmgBytes)
+		dmgHex := hex.EncodeToString(sum[:])
+		dmgAsset := "grid-desktop-" + testGridVersion + "-arm64.dmg"
+
+		startDesktopAwareReleaseServer(t, "darwin", "arm64", defaultDirectAssets(), &fakeAssetSpec{
+			version: testTmuxVersion,
+			files:   map[string]string{"tmux": "tmux"},
+		}, "", dmgAsset, dmgBytes, dmgHex)
+		installTmuxPathFake(t, "")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+
+		desktopDir := filepath.Join(t.TempDir(), "Applications")
+		t.Cleanup(releases.SetDesktopDirForTest(desktopDir))
+		mountPoint := filepath.Join(t.TempDir(), "Volumes", "Grid")
+		codesignFail := false
+		t.Cleanup(releases.SetDesktopRunnerForTest(func(_ context.Context, name string, args ...string) ([]byte, []byte, int, error) {
+			switch name {
+			case "hdiutil":
+				if len(args) > 0 && args[0] == "attach" {
+					plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>system-entities</key><array><dict><key>mount-point</key><string>%s</string></dict></array></dict></plist>`, mountPoint)
+					return []byte(plist), nil, 0, nil
+				}
+				return nil, nil, 0, nil
+			case "codesign":
+				if codesignFail {
+					return nil, []byte("invalid signature"), 1, nil
+				}
+				return nil, nil, 0, nil
+			case "ditto":
+				dst := args[1]
+				plistPath := filepath.Join(dst, "Contents", "Info.plist")
+				if err := os.MkdirAll(filepath.Dir(plistPath), 0o755); err != nil {
+					return nil, nil, 1, err
+				}
+				plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleShortVersionString</key><string>%s</string></dict></plist>`, testGridVersion)
+				if err := os.WriteFile(plistPath, []byte(plist), 0o644); err != nil {
+					return nil, nil, 1, err
+				}
+				return nil, nil, 0, nil
+			}
+			return nil, nil, 1, errors.New("unexpected command")
+		}))
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		var stdout, stderr bytes.Buffer
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("macOS runInstall err = %v, stderr=%s", err, stderr.String())
+		}
+		if ver, ok := releases.GridDesktopInstalled(home); !ok || ver != testGridVersion {
+			t.Fatalf("GridDesktopInstalled(darwin) = (%q, %v), want (%s, true)", ver, ok, testGridVersion)
+		}
+
+		// Codesign failure on a fresh install fails closed.
+		_ = releases.RemoveGridDesktop(home)
+		codesignFail = true
+		stdout.Reset()
+		stderr.Reset()
+		err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil)
+		if !errors.Is(err, errSilent) {
+			t.Fatalf("expected fail-closed errSilent on codesign failure, got %v", err)
+		}
+		if _, ok := releases.GridDesktopInstalled(home); ok {
+			t.Fatal("Grid.app must not be installed when codesign fails")
 		}
 	})
 }
