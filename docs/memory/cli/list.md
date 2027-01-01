@@ -1,6 +1,6 @@
 ---
 type: memory
-description: "`shll list` — toolkit roster with install status, descriptions, and repo links; aligned table + `--json`; reuses the shared `toolInstalled`/`probeToolVersion` probe (PATH `--version` for brew-managed tools, the `hexokit desktop status` Probe spec for the delegated hexokit-desktop entry); repo URLs compose from each tool's explicit `Repo` slug — hexokit-desktop's is `hexokit` (the live repo-slug footgun)."
+description: "`shll list` — toolkit roster with install status, descriptions, and repo links; aligned table + `--json`; reuses the shared `toolInstalled`/`probeToolVersion` probe (`--version` on PATH, delegated `hexokit desktop status` Probe spec, and stateless `releases.GridDesktopInstalled` for `grid-desktop`); repo URLs compose from each tool's explicit `Repo` slug (`grid` for `grid-desktop`, `hexokit` for `hexokit-desktop`)."
 ---
 # cli/list
 
@@ -16,7 +16,7 @@ Source: `src/cmd/shll/list.go` (+ `list_test.go`). Reuses the shared install pro
 
 ### Default: aligned table
 
-A shll-first row, then one row per roster tool in `Roster` order (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `hexokit`, `hexokit-desktop`; see [toolkit order](/cli/commands.md#the-toolkit-order)). Columns: **status indicator · name · description · repo URL**. Column-aligned via `text/tabwriter` (`src/cmd/shll/list.go:130`) with the **same writer config as `version`**: minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
+A shll-first row, then one row per roster tool in `Roster` order (`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`; see [toolkit order](/cli/commands.md#the-toolkit-order)). Columns: **status indicator · name · description · repo URL**. Column-aligned via `text/tabwriter` (`src/cmd/shll/list.go:130`) with the **same writer config as `version`**: minwidth 0, tabwidth 0, padding 2, padchar space, no flags.
 
 ```
 ok  shll            the manager for the HexoKit toolkit                                                                                                     https://github.com/shllai/shll-cli
@@ -27,6 +27,7 @@ ok  idea            Backlog idea management from the terminal                   
 ok  tu              Token-usage tracker for AI coding tools (Claude Code, Codex, OpenCode)                                                                  https://github.com/shllai/tu
 ok  hop             Fast directory/project jumping across worktrees                                                                                         https://github.com/shllai/hop
 ok  grid            Grid — mixed-surface workspace dashboard on gmux (side-by-side with HexoKit)                                                            https://github.com/shllai/grid
+--  grid-desktop    Grid desktop app — packaged companion app for macOS (Grid.app) and graphical Linux (AppImage)                                           https://github.com/shllai/grid
 ok  hexokit         HexoKit — tmux session manager with a web UI; can display web pages/HTML to the user and push notifications (rk stays as an alias)      https://github.com/shllai/hexokit
 --  hexokit-desktop HexoKit desktop viewer shell — the macOS companion app, managed via `hexokit desktop install`/`hexokit desktop update`                  https://github.com/shllai/hexokit
 ```
@@ -78,7 +79,7 @@ Both renderers prepend a shll-first entry before walking the roster — `writeLi
 
 ### Why a self-row
 
-The self-row exists **for discoverability**: a newcomer running `shll list` (or `shll doctor`) to map the toolkit should see `shll` itself as part of the family — the toolkit reads as one unified family with shll as its manager-member, consistent with the shll-first `version`/`update`. **Rejected**: no self-row ("shll is the manager, not a managed tool" — lst7's original posture, reversed by bb7r). The self-row is **NOT a constitutional rule** — it is a display decision recorded here, in the [`runList` doc comment](#behavior-contract), and in `README.md`. `shll` is still **NOT** in `Roster` (Constitution III — Roster is the *managed sub-tool* list); the shll-first row is a *prepended display entry* via the shared `shllSelf` descriptor, not a Roster member, so `len(Roster)` stays 7 and the exact-order invariant (`TestRosterOrder`) is untouched. There are `len(Roster)+1` rows / objects.
+The self-row exists **for discoverability**: a newcomer running `shll list` (or `shll doctor`) to map the toolkit should see `shll` itself as part of the family — the toolkit reads as one unified family with shll as its manager-member, consistent with the shll-first `version`/`update`. **Rejected**: no self-row ("shll is the manager, not a managed tool" — lst7's original posture, reversed by bb7r). The self-row is **NOT a constitutional rule** — it is a display decision recorded here, in the [`runList` doc comment](#behavior-contract), and in `README.md`. `shll` is still **NOT** in `Roster` (Constitution III — Roster is the *managed sub-tool* list); the shll-first row is a *prepended display entry* via the shared `shllSelf` descriptor, not a Roster member, so `len(Roster)` stays 10 and the exact-order invariant (`TestRosterOrder`) holds. There are `len(Roster)+1` rows / objects.
 
 ## Behavior contract
 
@@ -91,7 +92,7 @@ The self-row exists **for discoverability**: a newcomer running `shll list` (or 
 
 ## The install probe (shared `toolInstalled`)
 
-`list` reuses the **same install probe as `version`** — `toolInstalled(ctx, tool) bool` (`src/cmd/shll/version.go:192`), which layers on the single `probeToolVersion` call (`src/cmd/shll/version.go:94`). For a brew-managed tool that is the bounded `<tool> --version` PATH invocation via `proc.Run` (Constitution I — subprocess via `internal/proc`), capped by `versionTimeout` (2s per tool, reused from `version`), treating **ANY** error (`proc.ErrNotFound` for a missing binary, non-zero exit, timeout) as not-installed. For the delegated hexokit-desktop entry the same helper runs the `Probe` spec (`hexokit desktop status`, parsing the `Installed:` line) instead — hexokit-desktop ships no `--version` surface (t26g).
+`list` reuses the **same install probe as `version`** — `toolInstalled(ctx, tool) bool` (`src/cmd/shll/version.go`), which layers on the single `probeToolVersion` call (`src/cmd/shll/version.go`). For a CLI tool that is the bounded `<tool> --version` PATH invocation via `proc.Run` (Constitution I — subprocess via `internal/proc`), capped by `versionTimeout` (2s per tool, reused from `version`), treating **ANY** error (`proc.ErrNotFound` for a missing binary, non-zero exit, timeout) as not-installed. For `grid-desktop`, `probeToolVersionWithName` probes statelessly via `releases.GridDesktopInstalled(home)` without spawning any subprocess (never launching the GUI binary). For the delegated `hexokit-desktop` entry the same helper runs the `Probe` spec (`hexokit desktop status`, parsing the `Installed:` line) instead — `hexokit-desktop` ships no `--version` surface (t26g).
 
 This is the **install-mechanism-agnostic** notion of "installed = runnable" — **NOT** the brew `isInstalled` probe (`src/cmd/shll/brew.go`) that `install`/`update` use. `list` answers "is this tool runnable?", not "is this formula brew-installed?". Sharing the helper means there is exactly one place that defines "installed = runnable", consumed by `version`, `list`, and `doctor` — PATH-based for brew-managed tools, Probe-spec-based for the delegated entry. See [cli/version §The shared install probe](/cli/version.md#the-shared-install-probe).
 
@@ -110,7 +111,7 @@ The color decision is computed once by `writeListTable` via `colorEnabled(w)` (`
 
 ## The repo-slug footgun
 
-`Tool.Repo` is stored **explicitly** on the roster (not derived from `Name`) — and the divergence it guards is **live** for both `shll` (`Repo: "shll-cli"`, `shllai/shll-cli`) and `hexokit-desktop` (`Repo: "hexokit"`, `shllai/hexokit`, which has no repo of its own), so `Name`-derived URLs would emit dead links (`https://github.com/shllai/hexokit-desktop`, `https://github.com/shllai/rk`). `Name == Repo` holds for every other entry, hexokit included. (The `legacyAliases`/`LegacyNames` machinery, not `Repo`, carries the `rk`/`run-kit` compatibility surface — see [cli/commands §legacy names](/cli/commands.md#legacy-names-rk-run-kit).)
+`Tool.Repo` is stored **explicitly** on the roster (not derived from `Name`) — and the divergence it guards is **live** for `shll` (`Repo: "shll-cli"`, `shllai/shll-cli`), `grid-desktop` (`Repo: "grid"`, `shllai/grid`), and `hexokit-desktop` (`Repo: "hexokit"`, `shllai/hexokit`), so `Name`-derived URLs would emit dead links (`https://github.com/shllai/grid-desktop`, `https://github.com/shllai/hexokit-desktop`, `https://github.com/shllai/rk`). `Name == Repo` holds for every other entry, `grid` and `hexokit` included. (The `legacyAliases`/`LegacyNames` machinery, not `Repo`, carries the `rk`/`run-kit` compatibility surface — see [cli/commands §legacy names](/cli/commands.md#legacy-names-rk-run-kit).)
 
 `repoURL(t)` (`src/cmd/shll/list.go:119`) = `githubOrgBase + t.Repo` is the **single URL-composition point**, so the table column and the JSON `repo` field can never drift. The shll-first row also routes through it (`repoURL(shllSelf)` → `https://github.com/shllai/shll-cli`), so shll's repo link cannot drift either. `githubOrgBase` (`"https://github.com/shllai/"`, `src/cmd/shll/tools.go`) is a named constant — no open-coded URL prefix at any call site (code-quality.md). See [cli/commands §Hardcoded tool roster](/cli/commands.md#hardcoded-tool-roster) for the `Tool` struct's `Description`/`Repo` fields and roster invariants.
 

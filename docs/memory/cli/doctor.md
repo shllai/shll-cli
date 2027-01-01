@@ -22,13 +22,15 @@ tu              WARN  v2.0.0   not wired — run 'shll setup shell' then 'exec $
 hop             FAIL           run 'shll install'
 hexokit-tmux    OK    3.8a-hk1 shll-managed (hexokit_features: option-notify,no-target,no-pty)
 gmux            OK    v0.1.4   shll-managed
+grid            OK    v0.2.0   shll-managed
+grid-desktop    OK             skipped (grid-desktop requires a graphical display on Linux (set DISPLAY or WAYLAND_DISPLAY))
 hexokit         OK    v3.0.0   wired
 hexokit-desktop FAIL           run 'hexokit desktop install'
 
-4 of 10 tools have problems. Run the suggested commands above, then re-run shll doctor.
+4 of 12 tools have problems. Run the suggested commands above, then re-run shll doctor.
 ```
 
-- Ordering is **shll-first, then `suiteTools()` in [toolkit order](/cli/commands.md#the-toolkit-order)**, each row built by `evaluateSuiteTool`. The `gmux`, `grid` and tmux rows sit between `hop` and `hexokit`, and `hexokit-desktop` is last.
+- Ordering is **shll-first, then `suiteTools()` in [toolkit order](/cli/commands.md#the-toolkit-order)**, each row built by `evaluateSuiteTool`. The `gmux`, `grid`, `grid-desktop`, and tmux rows sit between `hop` and `hexokit`, and `hexokit-desktop` is last.
 - **tmux row name (`evaluateTmux`).** `hexokit-tmux` when the reported tmux is shll-managed, or when none is installed (suggestion `run 'shll install'`); `tmux` when reporting a system tmux, including one below the 3.8 floor.
 - **The problem-count denominator is every rendered row, `shll`, `hexokit-tmux`, and `gmux` included.** The denominator is `len(results)`.
 - The `<detail>` column is the suggestion on non-OK lines; on an OK wired shell-init tool it is `wired`; on an OK tmux row it is `<source> (hexokit_features: <comma-joined>)` when `HexokitFeatures` is non-empty or plain `<source>` (`system` or `shll-managed`) when empty; on an OK `grid` or `gmux` row it is `<source>` (`shll-managed` or `system`); otherwise empty.
@@ -47,11 +49,12 @@ For each brew-managed `Tool` in `Roster`, `doctor` runs up to four checks (a del
 4. **Shell integration wired** — runs **only** for tools where `len(tool.ShellInit) > 0`.
 5. **`tmux >= 3.8` (`evaluateTmux`)** — calls `probeTmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which checks `<home>/libexec/tmux/current/tmux` before non-managed `PATH` `tmux` (preferring `shll-managed` over `system` when both exist) and runs `probeTmuxFeatures(ctx, binPath)` via `internal/proc` (`proc.RunCapturedEnv` with `TMUX=`/`TMUX_PANE=` and bounded `versionTimeout` against an isolated `-S <tmpDir>/probe.sock` server cleaned up via `defer os.RemoveAll(tmpDir)`). `evaluateTmux` sets `OK` when `MeetsFloor` (both `shll-managed` and stock `system >= 3.8` without features), populates `HexokitFeatures` when non-empty, sets `FAIL` with `suggestTmuxBelowFloorFmt` when `< 3.8`, and sets `FAIL` with `suggestMissing` when missing.
 6. **`grid` (`evaluateGrid`)** — calls `probeGridStatus(ctx, home)` (`src/cmd/shll/direct.go`). Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGridLinkBroken`) when `st.ManagedVersion != "" && !st.LinkValid` (broken or foreign colliding `bin/grid`), `FAIL` (`suggestGridUnreportable`) when `!st.VersionOK`, `WARN` (`suggestPathCollisionFmt`) when managed `grid` is shadowed on `PATH` by a non-shll binary. When `st.Managed && st.GriddPresent`, also validates `st.GriddAligned` (`FAIL` `suggestGriddMisaligned`), `st.GriddVersionOK` (`FAIL` `suggestGriddUnreportable`), `hasPartialCodeBridge` (`FAIL` `suggestCodeBridgeIncomplete`), and `st.GriddShadowedBy` (`WARN` `suggestPathCollisionFmt`), populating `gridd_aligned` and `code_bridge_present` (`*bool`, `omitempty`) on the result.
-7. **`gridd` (`evaluateGridd`) & `grid-desktop` (`evaluateGridDesktop`) — profile-scoped rows**:
+7. **`gridd` (`evaluateGridd`) & `grid-desktop` (`evaluateGridDesktop`) — whole-suite and profile-scoped rows**:
+   - Whole-suite (`shll doctor`): `evaluateSuiteTool` evaluates `grid-desktop` via `evaluateGridDesktop(env, home, true)`. When installed (`GridDesktopInstalled`), it returns `OK` with `Version`, `Source` (`shll-managed`), `OnPath: true`, `VersionOK: true`; when absent with a platform/headless refusal (`st.RefusalNote != ""`), it returns `Status: markerOK` with `Suggestion: fmt.Sprintf("skipped (%s)", st.RefusalNote)` so bare `shll doctor` stays exit `0` on headless servers; when absent on an eligible macOS or graphical Linux host, it returns `Status: markerFail` with `Suggestion: suggestGridDesktopMissing` (`"run 'shll install grid-desktop'"`).
    - `shll doctor grid`: evaluates `[grid]` only (exits `0` on a healthy standalone client without `gridd`, `gmux`, or `tmux`).
    - `shll doctor gridd`: evaluates `[gmux, grid, gridd]` (`evaluateGridd` checks `GriddPresent`, `GriddAligned`, `GriddVersionOK`, `hasPartialCodeBridge`, and `GriddShadowedBy`; exits `0` on a healthy headless server without `tmux` or `grid-desktop`).
-   - `shll doctor grid-desktop`: evaluates `[grid-desktop]` via `probeGridDesktopStatus` (`OK` when `GridDesktopInstalled` succeeds; `FAIL` with `suggestGridDesktopMissing` or refusal note otherwise).
-   - `shll doctor grid --all`: evaluates `[gmux, grid, gridd, grid-desktop]`. Passing `--all` without `grid` alone returns usage exit `2`; non-Grid positional args return usage exit `2`.
+   - `shll doctor grid-desktop`: evaluates `[grid-desktop]` via `evaluateGridDesktop(env, home, false)` (`OK` when `GridDesktopInstalled` succeeds; `FAIL` with `suggestGridDesktopMissing` or refusal note otherwise, including headless Linux).
+   - `shll doctor grid --all`: evaluates `[gmux, grid, gridd, grid-desktop]` (`allowHeadlessSkip: true`). Passing `--all` without `grid` alone returns usage exit `2`; non-Grid positional args return usage exit `2`.
 8. **`gmux` (`evaluateGmux`)** — calls `probeGmuxStatus(ctx, home)` (`src/cmd/shll/direct.go`), which inspects managed `<home>/libexec/gmux/current` + `bin/gmux` first (verifying `releases.GmuxInstalled(home)` for `gmuxd` companion completeness and `os.SameFile` identity, and running `<bin> --version` under `versionTimeout`) and falls back to non-managed `PATH` `gmux`. Sets `FAIL` (`suggestMissing`) when `!st.Installed`, `FAIL` (`suggestGmuxUnreportable`) when `!st.VersionOK`, `FAIL` (`suggestGmuxDaemonMissing`) when `st.ManagedVersion != "" && !st.DaemonPresent`, `WARN` (`suggestPathCollisionFmt`) when managed `gmux` or `gmuxd` is shadowed on `PATH`, and `OK` with `Version` and `Source` (`shll-managed` or `system`) when healthy; any `FAIL` contributes to `anyFail` (exit 1).
 
 **Which tools get the wiring check (derived from `Roster`, not the backlog prose).** "Ships shell-init" is `len(tool.ShellInit) > 0`, evaluated against the live `Roster`. The shell-init integrators are exactly **`wt`, `tu`, `hop`, `hexokit`**. `idea`, `fab-kit`, and `gig` carry an empty `ShellInit` slice and get **checks 1+2 only** (`shell_init:false`, no wiring check). `idea` ships no shell-init, so it is NOT wiring-checked. `hexokit-desktop` ships no shell-init either — and as a delegated (formula-less) tool it never reaches `evaluateTool` at all (t26g). Per Constitution III (Tool Roster Source of Truth), `doctor` derives this from `Roster` so it stays correct as the roster evolves.
@@ -342,6 +345,12 @@ legacy-name fallback guard:
 **Why**: there is no formula to trust and no shell-init to wire, and the artifact is a macOS app rather than a CLI — hexokit-desktop ships no `--version` surface, so the `Installed:` line of `hexokit desktop status` is the only honest installed/version fact. The brew-centric checks would WARN/FAIL on states that cannot exist for it.
 **Rejected**: running the shared trust/wiring checks against a formula-less tool (a `trusts("")` lookup is meaningless, and there is no rc-file wiring to verify); probing `<name> --version` like a brew tool (no version subcommand exists to probe).
 *Introduced by*: `260820-t26g-roster-desktop-entry`
+
+### Headless-Safe Whole-Suite `doctor` Row for `grid-desktop`
+**Decision**: Bare `shll doctor` (and `shll doctor grid --all`) evaluates `grid-desktop` with `allowHeadlessSkip = true`, returning `Status: markerOK` and `Suggestion: fmt.Sprintf("skipped (%s)", st.RefusalNote)` when `probeGridDesktopStatus` reports a headless Linux or unsupported-OS refusal, while explicit `shll doctor grid-desktop` evaluates with `allowHeadlessSkip = false` and returns `FAIL`.
+**Why**: Bare `shll install` and `shll update` intentionally skip `grid-desktop` on headless Linux hosts; treating that expected skip as `OK` keeps bare `shll doctor` exit 0 on headless servers and CI while preserving strict `FAIL` verification when the user explicitly checks `shll doctor grid-desktop`.
+**Rejected**: Returning `FAIL` on bare `shll doctor` on headless Linux (breaks headless servers with exit 1), or omitting `grid-desktop` from bare `shll doctor` (leaves macOS and graphical Linux hosts unverified).
+*Introduced by*: 270101-j5dw-grid-desktop-roster-parity
 
 ### Isolated temp-socket probe for `#{hexokit_features}`
 **Decision**: Probe `#{hexokit_features}` via `internal/proc` using `tmux -S <tmpDir>/probe.sock -f /dev/null start-server ; display-message -p #{hexokit_features} ; kill-server` with `TMUX`/`TMUX_PANE` scrubbed (`TMUX=`, `TMUX_PANE=`) and `defer os.RemoveAll(tmpDir)`.
