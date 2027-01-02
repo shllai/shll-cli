@@ -132,7 +132,7 @@ func GmuxGridManagedRoots(env func(string) string) []string {
 //     - path contains "Grid.app"
 //     - path contains adjacent components grid/gmux, grid/bin, or grid/libexec
 //     - regular file ".grid-managed" or "pinned-version.env" in the binary's
-//       directory or up to 2 ancestor directories
+//     directory or up to 2 ancestor directories
 //  2. Standalone shll-managed check: canonical target must resolve inside
 //     <shllHome>/libexec or <shllHome>/bin (or adjacent shll/libexec, shll/bin);
 //     a symlink inside shll resolving outside shll is GmuxOwnershipUnmanaged.
