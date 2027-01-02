@@ -20,7 +20,7 @@ import (
 // contract — a comment cannot fail CI, so this test guards against an
 // accidental reorder.
 func TestRosterOrder(t *testing.T) {
-	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
+	want := []string{"fab-kit", "gig", "wt", "idea", "tu", "hop", "gmux", "grid", "grid-desktop", "hexokit", "hexokit-desktop"}
 	if len(Roster) != len(want) {
 		t.Fatalf("len(Roster) = %d, want %d", len(Roster), len(want))
 	}
@@ -117,6 +117,7 @@ func TestRosterDirectPackagingSpecs(t *testing.T) {
 	wantTarball := map[string]string{
 		"hexokit": "hexokit-{os}-{arch}.tar.gz",
 		"grid":    "grid-{version}-{os}-{arch}.tar.gz",
+		"gmux":    "gmux-{version}-{os}-{arch}.tar.gz",
 		"fab-kit": "brew-{os}-{arch}.tar.gz",
 		"gig":     "gig-{os}-{arch}.tar.gz",
 		"wt":      "wt-{os}-{arch}.tar.gz",
@@ -187,10 +188,10 @@ func TestShllSelf_Descriptor(t *testing.T) {
 
 func TestShllSelf_NotInRoster(t *testing.T) {
 	// The descriptor must NOT have leaked into Roster (Constitution III +
-	// roster-order invariant). Roster stays exactly the 10 managed sub-tools
-	// (7 legacy brew-capable + direct-only grid + grid-desktop + delegated hexokit-desktop).
-	if len(Roster) != 10 {
-		t.Errorf("len(Roster) = %d, want 10 (managed sub-tools only)", len(Roster))
+	// roster-order invariant). Roster stays exactly the 11 managed sub-tools
+	// (7 legacy brew-capable + direct-only gmux, grid, grid-desktop + delegated hexokit-desktop).
+	if len(Roster) != 11 {
+		t.Errorf("len(Roster) = %d, want 11 (managed sub-tools only)", len(Roster))
 	}
 	if rosterHas(shllTargetToken) {
 		t.Error("shll must NOT be a Roster entry")
@@ -512,13 +513,13 @@ func TestLongHelp_RosterListsIncludeGig(t *testing.T) {
 		want []string
 	}{
 		{"install", newInstallCmd().Long, []string{
-			"(`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`)",
+			"(`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `gmux`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`)",
 		}},
 		{"update", newUpdateCmd().Long, []string{
 			"Valid targets are shll, fab-kit, gig, wt, idea, tu, hop, gmux, grid, gridd, grid-desktop, hexokit, hexokit-desktop.",
 		}},
 		{"uninstall", newUninstallCmd().Long, []string{
-			"(`hexokit`, `grid-desktop`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`)",
+			"(`hexokit`, `grid-desktop`, `grid`, `gmux`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`)",
 		}},
 	}
 	for _, c := range cases {
@@ -549,15 +550,27 @@ func TestRosterGridAndManagedGmux_Resolution(t *testing.T) {
 		t.Errorf("grid PostUpdate = %v", grid.PostUpdate)
 	}
 
-	if len(ManagedEngines) != 1 || ManagedEngines[0].Name != releases.GmuxBinaryName {
-		t.Fatalf("ManagedEngines = %+v, want [gmux]", ManagedEngines)
+	gmux, ok := rosterTool(releases.GmuxBinaryName)
+	if !ok {
+		t.Fatal("gmux missing from Roster")
 	}
-	if rosterHas(releases.GmuxBinaryName) {
-		t.Fatal("gmux must NOT be in Roster")
+	if gmux.Repo != releases.GmuxRepo || gmux.Tarball != releases.GmuxTarballPattern {
+		t.Errorf("gmux Repo/Tarball = (%q, %q)", gmux.Repo, gmux.Tarball)
 	}
-	gmux, ok := lookupManagedTool(releases.GmuxBinaryName)
-	if !ok || gmux.Repo != releases.GmuxRepo || !slices.Equal(gmux.Binaries, []string{"gmux", "gmuxd"}) || !slices.Equal(gmux.Symlinks, []string{"gmux", "gmuxd"}) {
-		t.Fatalf("lookupManagedTool(gmux) = (%+v, %v)", gmux, ok)
+	if gmux.brewManaged() || gmux.delegated() || !gmux.directManaged() {
+		t.Errorf("gmux brewManaged=%v delegated=%v directManaged=%v, want false/false/true", gmux.brewManaged(), gmux.delegated(), gmux.directManaged())
+	}
+	if !slices.Equal(gmux.Binaries, []string{"gmux", "gmuxd"}) || !slices.Equal(gmux.Symlinks, []string{"gmux", "gmuxd"}) {
+		t.Fatalf("gmux Binaries/Symlinks = (%v, %v), want ([gmux gmuxd], [gmux gmuxd])", gmux.Binaries, gmux.Symlinks)
+	}
+	if !slices.Equal(gmux.Update, []string{"gmux", "update"}) {
+		t.Errorf("gmux Update = %v, want [gmux update]", gmux.Update)
+	}
+	if gmux.SkillHint == "" || gmux.Description == "" {
+		t.Errorf("gmux SkillHint/Description must be non-empty: %+v", gmux)
+	}
+	if looked, ok := lookupManagedTool(releases.GmuxBinaryName); !ok || looked.Name != gmux.Name {
+		t.Fatalf("lookupManagedTool(gmux) = (%+v, %v)", looked, ok)
 	}
 
 	// resolveTargets accepts grid and gmux in deterministic toolkit order.
@@ -635,8 +648,8 @@ func TestSkill_ResolvesGridAndGmux(t *testing.T) {
 }
 
 func TestGridProfiles_ParseAndResolveTargets(t *testing.T) {
-	if len(Roster) != 10 {
-		t.Fatalf("len(Roster) = %d, want 10", len(Roster))
+	if len(Roster) != 11 {
+		t.Fatalf("len(Roster) = %d, want 11", len(Roster))
 	}
 	if !rosterHas(gridDesktopToolName) {
 		t.Errorf("%q must be in Roster", gridDesktopToolName)

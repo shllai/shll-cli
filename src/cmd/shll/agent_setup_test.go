@@ -836,6 +836,47 @@ func TestAgentSkillDescription_HexokitTokens(t *testing.T) {
 	}
 }
 
+func TestAgentSkillDescription_GmuxAndGridTokens(t *testing.T) {
+	desc := agentSkillDescription()
+	if len(desc) > agentSkillDescriptionMaxLen {
+		t.Fatalf("description len = %d > %d cap: %s", len(desc), agentSkillDescriptionMaxLen, desc)
+	}
+	for _, fragment := range []string{
+		"terminal multiplexer (gmux)",
+		"Grid workspaces/pages/tabs (grid)",
+		"`grid present`",
+		"`grid skill`",
+	} {
+		if !strings.Contains(desc, fragment) {
+			t.Errorf("description must contain %q, got: %s", fragment, desc)
+		}
+	}
+}
+
+func TestAgentSetup_BodyTeachesGridAndGmuxWorkflows(t *testing.T) {
+	for _, fragment := range []string{
+		"`grid workspace|page|tab`",
+		"`grid term`",
+		"`grid present`",
+		"`grid skill`",
+		"`shll skill grid`",
+		"`shll skill grid topics`",
+		"`tab_<12>`",
+		"`https://<fqdn>[:port]/tab_<12>`",
+		"`shll skill gmux`",
+		"`gmux skill`",
+		"`GMUX_SOCKET`",
+		"local numeric terminal IDs",
+		"`--incarnation`",
+		"`shll update gmux`",
+		"`gmux update`",
+	} {
+		if !strings.Contains(agentSkillContent, fragment) {
+			t.Errorf("SKILL.md body missing %q:\n%s", fragment, agentSkillContent)
+		}
+	}
+}
+
 // --- hexokit agent teardown before setup (261211-m7y2) -----------------------
 
 // hexokitHelpWithTeardown and hexokitHelpWithoutTeardown are `hexokit agent --help`

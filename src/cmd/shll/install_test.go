@@ -879,7 +879,7 @@ func TestInstall_ProvisionsGridAndGmuxOnExistingInstallAndPreservesLegacy(t *tes
 		// Seed an existing complete stable install (without grid or gmux) PLUS legacy hexomux and hexokit-grid.
 		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
 		for _, tool := range Roster {
-			if tool.directManaged() && tool.Name != gridToolName {
+			if tool.directManaged() && tool.Name != gridToolName && tool.Name != gmuxToolName {
 				spec := defaultDirectAssets()[tool.Repo]
 				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
 			}
@@ -997,7 +997,7 @@ func TestInstall_ProvisionsGridAndGmuxOnExistingInstallAndPreservesLegacy(t *tes
 		home := filepath.Join(dir, "shll-home")
 		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
 		for _, tool := range Roster {
-			if tool.directManaged() && tool.Name != gridToolName {
+			if tool.directManaged() && tool.Name != gridToolName && tool.Name != gmuxToolName {
 				spec := assets[tool.Repo]
 				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
 			}

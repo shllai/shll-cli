@@ -850,3 +850,125 @@ func TestSkill_GridDesktopDoesNotLaunchBinary(t *testing.T) {
 		t.Errorf("bare glossary missing %s when installed:\n%s", gridDesktopToolName, stdout.String())
 	}
 }
+
+func TestSkill_Glossary_IncludesGmuxBeforeGrid(t *testing.T) {
+	f := skillGlossaryFake(map[string]bool{"gmux": true, "grid": true})
+	installFakeRunner(t, f)
+
+	var stdout, stderr bytes.Buffer
+	if err := runSkill(context.Background(), &stdout, &stderr, nil); err != nil {
+		t.Fatalf("runSkill(bare) err = %v, stderr=%q", err, stderr.String())
+	}
+	if stderr.Len() != 0 {
+		t.Errorf("glossary wrote to stderr: %q", stderr.String())
+	}
+	out := stdout.String()
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	// shll + gmux + grid + blank + hint = 5 lines.
+	if len(lines) != 5 {
+		t.Fatalf("glossary line count = %d, want 5:\n%s", len(lines), out)
+	}
+	if !strings.HasPrefix(lines[0], shllSelf.Name) {
+		t.Errorf("line 0 = %q, want shll", lines[0])
+	}
+	if !strings.HasPrefix(lines[1], gmuxToolName) {
+		t.Errorf("line 1 = %q, want gmux directly before grid", lines[1])
+	}
+	if !strings.HasPrefix(lines[2], gridToolName) {
+		t.Errorf("line 2 = %q, want grid after gmux", lines[2])
+	}
+}
+
+func TestSkill_Passthrough_GmuxAndGrid(t *testing.T) {
+	gmuxBundle := "# gmux — Agent Usage Skill\n\nDirect PTY automation over local terminal IDs.\n"
+	gridBundle := "# Grid skill\n\nGrid Pages v2 with tab_<12> and canonical URLs.\n"
+	gridTopics := "address\ndisplay\nmux\n"
+	gridAddress := "# Grid skill: address\n\nUse tab_<12> or https://<fqdn>[:port]/tab_<12>.\n"
+	gmuxUnknownErr := "gmux: unknown skill topic \"bogus\" (gmux ships no topic pages)\n"
+
+	f := &fakeRunner{respond: func(req proc.Request) proc.Result {
+		switch req.Name {
+		case gmuxToolName:
+			if len(req.Args) == 1 && req.Args[0] == skillSubcommand {
+				return proc.Result{Stdout: []byte(gmuxBundle), ExitCode: 0}
+			}
+			if len(req.Args) == 2 && req.Args[0] == skillSubcommand && req.Args[1] == skillReservedTopic {
+				return proc.Result{Stdout: nil, ExitCode: 0}
+			}
+			if len(req.Args) == 2 && req.Args[0] == skillSubcommand && req.Args[1] == "bogus" {
+				return proc.Result{Stderr: []byte(gmuxUnknownErr), ExitCode: usageExitCode}
+			}
+		case gridToolName:
+			if len(req.Args) == 1 && req.Args[0] == skillSubcommand {
+				return proc.Result{Stdout: []byte(gridBundle), ExitCode: 0}
+			}
+			if len(req.Args) == 2 && req.Args[0] == skillSubcommand && req.Args[1] == skillReservedTopic {
+				return proc.Result{Stdout: []byte(gridTopics), ExitCode: 0}
+			}
+			if len(req.Args) == 2 && req.Args[0] == skillSubcommand && req.Args[1] == "address" {
+				return proc.Result{Stdout: []byte(gridAddress), ExitCode: 0}
+			}
+		}
+		return proc.Result{Err: proc.ErrNotFound}
+	}}
+	installFakeRunner(t, f)
+
+	// shll skill gmux
+	var stdout, stderr bytes.Buffer
+	if err := runSkill(context.Background(), &stdout, &stderr, []string{gmuxToolName}); err != nil {
+		t.Fatalf("runSkill(gmux) err = %v, stderr=%q", err, stderr.String())
+	}
+	if stdout.String() != gmuxBundle || stderr.Len() != 0 {
+		t.Errorf("runSkill(gmux) stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	// shll skill gmux topics -> empty stdout, exit 0
+	stdout.Reset()
+	stderr.Reset()
+	if err := runSkill(context.Background(), &stdout, &stderr, []string{gmuxToolName, skillReservedTopic}); err != nil {
+		t.Fatalf("runSkill(gmux topics) err = %v, stderr=%q", err, stderr.String())
+	}
+	if stdout.Len() != 0 || stderr.Len() != 0 {
+		t.Errorf("runSkill(gmux topics) stdout=%q stderr=%q, want both empty", stdout.String(), stderr.String())
+	}
+
+	// shll skill gmux bogus -> propagates exit 2 and stderr verbatim
+	stdout.Reset()
+	stderr.Reset()
+	err := runSkill(context.Background(), &stdout, &stderr, []string{gmuxToolName, "bogus"})
+	var ec *errExitCode
+	if !errors.As(err, &ec) || ec.code != usageExitCode {
+		t.Fatalf("runSkill(gmux bogus) err = %v, want *errExitCode(2)", err)
+	}
+	if stderr.String() != gmuxUnknownErr || stdout.Len() != 0 {
+		t.Errorf("runSkill(gmux bogus) stdout=%q stderr=%q, want stderr=%q", stdout.String(), stderr.String(), gmuxUnknownErr)
+	}
+
+	// shll skill grid, topics, address
+	stdout.Reset()
+	stderr.Reset()
+	if err := runSkill(context.Background(), &stdout, &stderr, []string{gridToolName}); err != nil {
+		t.Fatalf("runSkill(grid) err = %v", err)
+	}
+	if stdout.String() != gridBundle || stderr.Len() != 0 {
+		t.Errorf("runSkill(grid) stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runSkill(context.Background(), &stdout, &stderr, []string{gridToolName, skillReservedTopic}); err != nil {
+		t.Fatalf("runSkill(grid topics) err = %v", err)
+	}
+	if stdout.String() != gridTopics || stderr.Len() != 0 {
+		t.Errorf("runSkill(grid topics) stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if err := runSkill(context.Background(), &stdout, &stderr, []string{gridToolName, "address"}); err != nil {
+		t.Fatalf("runSkill(grid address) err = %v", err)
+	}
+	if stdout.String() != gridAddress || stderr.Len() != 0 {
+		t.Errorf("runSkill(grid address) stdout=%q stderr=%q", stdout.String(), stderr.String())
+	}
+}

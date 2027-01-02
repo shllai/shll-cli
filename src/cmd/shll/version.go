@@ -41,10 +41,10 @@ func newVersionCmd() *cobra.Command {
 		Use:   "version",
 		Short: "print versions of shll and every installed shll tool",
 		Long: `Print a column-aligned plain-text table showing the version of shll itself,
-every roster tool, managed hexokit-tmux and gmux, gridd, and grid-desktop.
-Uninstalled tools show "not installed"; hexokit-tmux reports shll's own tmux
-build only, never a system tmux. Output is plain text — no colors, no JSON — so it pastes cleanly
-into bug reports.`,
+every roster tool (including gmux, grid, and grid-desktop), managed hexokit-tmux,
+and gridd. Uninstalled tools show "not installed"; hexokit-tmux reports shll's own
+tmux build only, never a system tmux. Output is plain text — no colors, no JSON —
+so it pastes cleanly into bug reports.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return runVersion(cmd.Context(), cmd.OutOrStdout())

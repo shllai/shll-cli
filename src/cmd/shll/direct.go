@@ -26,6 +26,9 @@ const (
 	tmuxProbeSockName   = "probe.sock"
 	tmuxNullConfig      = "/dev/null"
 	tmuxFeaturesFormat  = "#{hexokit_features}"
+
+	gmuxGridManagedSkipFmt = "note: gmux skipped — managed by Grid at %s (%s); leaving Grid's pinned gmux + gmuxd pair untouched (upgrade through Grid)"
+	gmuxGridShadowNoteFmt  = "note: Grid-managed %s at %s precedes %s on PATH — standalone gmux in %s stays independent while Grid's pinned gmux + gmuxd pair remains untouched"
 )
 
 var tmuxProbeScrubEnv = []string{"TMUX=", "TMUX_PANE="}
@@ -118,54 +121,125 @@ func probeTmuxBinaryVersion(ctx context.Context, binPath, fallbackVer string) (v
 	return releases.TmuxVersionMeetsFloor(releases.TmuxBinaryName + " " + fallbackVer)
 }
 
-// gmuxStatus captures the detected gmux installation (managed or system PATH).
+// gmuxStatus captures the detected gmux installation (standalone shll-managed,
+// Grid-managed, or system PATH).
 type gmuxStatus struct {
-	Installed        bool   // true when gmux is found (managed or system PATH)
-	Managed          bool   // true when managed libexec/gmux/current has gmux + gmuxd, both bin/ symlinks match, and VersionOK
-	DaemonPresent    bool   // true when gmuxd binary and matching bin/gmuxd symlink are present alongside managed gmux
-	VersionOK        bool   // true when `gmux --version` exited 0 and normalized to non-empty version
-	Version          string // normalized `gmux --version` output (e.g. "v0.1.4")
-	ManagedVersion   string // version dir name from libexec/gmux/current when managed layout exists
-	Source           string // releases.GmuxSourceManaged | releases.GmuxSourceSystem | ""
-	BinPath          string
-	ShadowedBy       string // non-empty when managed gmux exists but another gmux precedes shll/bin on PATH
-	DaemonShadowedBy string // non-empty when managed gmuxd exists but another gmuxd precedes shll/bin on PATH
+	Installed            bool   // true when gmux is found (managed, Grid-managed, or system PATH)
+	Managed              bool   // true when managed libexec/gmux/current has gmux + gmuxd, both bin/ symlinks match, and VersionOK
+	GridManaged          bool   // true when active gmux/gmuxd is owned by Grid and no standalone shll-managed pair owns it
+	GridManagedReason    string // human-readable ownership reason from releases.ClassifyGmuxPath
+	DaemonPresent        bool   // true when gmuxd binary and matching bin/gmuxd symlink are present alongside managed gmux
+	VersionOK            bool   // true when `gmux --version` exited 0 and normalized to non-empty version
+	Version              string // normalized `gmux --version` output (e.g. "v0.1.4")
+	ManagedVersion       string // version dir name from libexec/gmux/current when managed layout exists
+	Source               string // releases.GmuxSourceManaged | releases.GmuxSourceGridManaged | releases.GmuxSourceSystem | ""
+	BinPath              string
+	ShadowedBy           string // non-empty when managed gmux exists but another gmux precedes shll/bin on PATH
+	ShadowedByGrid       bool   // true when ShadowedBy classifies as Grid-managed
+	DaemonShadowedBy     string // non-empty when managed gmuxd exists but another gmuxd precedes shll/bin on PATH
+	DaemonShadowedByGrid bool   // true when DaemonShadowedBy classifies as Grid-managed
 }
 
 // probeGmuxStatus inspects shll-managed gmux (under home) first and falls back
-// to non-managed PATH gmux when no managed gmux binary is present.
+// to non-managed PATH gmux using os.Getenv.
 func probeGmuxStatus(ctx context.Context, home string) gmuxStatus {
+	return probeGmuxStatusWithEnv(ctx, os.Getenv, home)
+}
+
+// probeGmuxStatusWithEnv inspects shll-managed gmux (under home) first, applies
+// the shared SHL-261 standalone ownership rules against env, and falls back to
+// Grid-managed or system PATH gmux when no standalone shll-managed install is
+// present.
+func probeGmuxStatusWithEnv(ctx context.Context, env func(string) string, home string) gmuxStatus {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if env == nil {
+		env = os.Getenv
+	}
+
+	// Fail-closed: if <home>/bin/gmux or <home>/bin/gmuxd exists and resolves
+	// into a Grid-managed path (e.g. symlink to Grid.app or GRID_GMUX_CACHE_DIR,
+	// or SHLL_HOME inside a Grid root), classify as Grid-managed so shll never
+	// modifies or unlinks Grid's version-locked pair.
+	if home != "" {
+		for _, binName := range []string{releases.GmuxBinaryName, releases.GmuxDaemonName} {
+			candidate := filepath.Join(releases.BinDir(home), binName)
+			if _, err := os.Lstat(candidate); err != nil {
+				continue
+			}
+			if own, reason := releases.ClassifyGmuxPath(candidate, home, env); own == releases.GmuxOwnershipGridManaged {
+				ver, verOK := probeGmuxVersion(ctx, filepath.Join(releases.BinDir(home), releases.GmuxBinaryName))
+				return gmuxStatus{
+					Installed:         true,
+					Managed:           false,
+					GridManaged:       true,
+					GridManagedReason: reason,
+					VersionOK:         verOK,
+					Version:           ver,
+					Source:            releases.GmuxSourceGridManaged,
+					BinPath:           candidate,
+				}
+			}
+		}
 	}
 
 	if managedVer, ok := releases.InstalledVersion(home, releases.GmuxBinaryName, releases.GmuxBinaryName); ok {
 		managedBin := filepath.Join(releases.BinDir(home), releases.GmuxBinaryName)
 		libBin := filepath.Join(releases.ToolLibexecDir(home, releases.GmuxBinaryName), managedVer, releases.GmuxBinaryName)
+		if own, reason := releases.ClassifyGmuxPath(libBin, home, env); own == releases.GmuxOwnershipGridManaged {
+			ver, verOK := probeGmuxVersion(ctx, libBin)
+			return gmuxStatus{
+				Installed:         true,
+				Managed:           false,
+				GridManaged:       true,
+				GridManagedReason: reason,
+				VersionOK:         verOK,
+				Version:           ver,
+				Source:            releases.GmuxSourceGridManaged,
+				BinPath:           libBin,
+			}
+		}
 		binInfo, binErr := os.Stat(managedBin)
 		libInfo, libErr := os.Stat(libBin)
 		if binErr == nil && binInfo.Mode().IsRegular() && libErr == nil && os.SameFile(libInfo, binInfo) {
 			_, daemonOK := releases.GmuxInstalled(home)
 			ver, verOK := probeGmuxVersion(ctx, managedBin)
 			shadow := ""
+			shadowedByGrid := false
+			gridReason := ""
 			if p := proc.Path(releases.GmuxBinaryName); p != "" && !isUnderDir(p, home) {
 				shadow = p
+				if own, reason := releases.ClassifyGmuxPath(p, home, env); own == releases.GmuxOwnershipGridManaged {
+					shadowedByGrid = true
+					gridReason = reason
+				}
 			}
 			daemonShadow := ""
+			daemonShadowedByGrid := false
 			if p := proc.Path(releases.GmuxDaemonName); p != "" && !isUnderDir(p, home) {
 				daemonShadow = p
+				if own, reason := releases.ClassifyGmuxPath(p, home, env); own == releases.GmuxOwnershipGridManaged {
+					daemonShadowedByGrid = true
+					if gridReason == "" {
+						gridReason = reason
+					}
+				}
 			}
 			return gmuxStatus{
-				Installed:        true,
-				Managed:          daemonOK && verOK,
-				DaemonPresent:    daemonOK,
-				VersionOK:        verOK,
-				Version:          ver,
-				ManagedVersion:   managedVer,
-				Source:           releases.GmuxSourceManaged,
-				BinPath:          managedBin,
-				ShadowedBy:       shadow,
-				DaemonShadowedBy: daemonShadow,
+				Installed:            true,
+				Managed:              daemonOK && verOK,
+				GridManagedReason:    gridReason,
+				DaemonPresent:        daemonOK,
+				VersionOK:            verOK,
+				Version:              ver,
+				ManagedVersion:       managedVer,
+				Source:               releases.GmuxSourceManaged,
+				BinPath:              managedBin,
+				ShadowedBy:           shadow,
+				ShadowedByGrid:       shadowedByGrid,
+				DaemonShadowedBy:     daemonShadow,
+				DaemonShadowedByGrid: daemonShadowedByGrid,
 			}
 		}
 		// Managed libexec exists, but bin/gmux is missing or colliding with a foreign file.
@@ -182,6 +256,32 @@ func probeGmuxStatus(ctx context.Context, home string) gmuxStatus {
 
 	if sysPath := proc.Path(releases.GmuxBinaryName); sysPath != "" && !isUnderDir(sysPath, home) {
 		ver, verOK := probeGmuxVersion(ctx, sysPath)
+		if own, reason := releases.ClassifyGmuxPath(sysPath, home, env); own == releases.GmuxOwnershipGridManaged {
+			return gmuxStatus{
+				Installed:         true,
+				Managed:           false,
+				GridManaged:       true,
+				GridManagedReason: reason,
+				VersionOK:         verOK,
+				Version:           ver,
+				Source:            releases.GmuxSourceGridManaged,
+				BinPath:           sysPath,
+			}
+		}
+		if dPath := proc.Path(releases.GmuxDaemonName); dPath != "" && !isUnderDir(dPath, home) {
+			if own, reason := releases.ClassifyGmuxPath(dPath, home, env); own == releases.GmuxOwnershipGridManaged {
+				return gmuxStatus{
+					Installed:         true,
+					Managed:           false,
+					GridManaged:       true,
+					GridManagedReason: reason,
+					VersionOK:         verOK,
+					Version:           ver,
+					Source:            releases.GmuxSourceGridManaged,
+					BinPath:           dPath,
+				}
+			}
+		}
 		return gmuxStatus{
 			Installed: true,
 			Managed:   false,
@@ -189,6 +289,19 @@ func probeGmuxStatus(ctx context.Context, home string) gmuxStatus {
 			Version:   ver,
 			Source:    releases.GmuxSourceSystem,
 			BinPath:   sysPath,
+		}
+	}
+
+	if dPath := proc.Path(releases.GmuxDaemonName); dPath != "" && !isUnderDir(dPath, home) {
+		if own, reason := releases.ClassifyGmuxPath(dPath, home, env); own == releases.GmuxOwnershipGridManaged {
+			return gmuxStatus{
+				Installed:         false,
+				Managed:           false,
+				GridManaged:       true,
+				GridManagedReason: reason,
+				Source:            releases.GmuxSourceGridManaged,
+				BinPath:           dPath,
+			}
 		}
 	}
 

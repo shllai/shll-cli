@@ -75,8 +75,10 @@ const (
 	suggestCodeBridgeIncomplete = "incomplete code-bridge/ assets — try 'shll update gridd'"
 	// suggestGridDesktopMissing is printed when grid-desktop is not installed.
 	suggestGridDesktopMissing = "run 'shll install grid-desktop'"
-	// suggestPathCollisionFmt takes (binary name, shadowing path, shll bin dir).
+	// suggestPathCollisionFmt takes (shadowing path, binary name, shll bin dir).
 	suggestPathCollisionFmt = "shadowed on PATH by %s (%s) — ensure %s precedes it on PATH (run 'shll setup shell')"
+	// suggestGridPathCollisionFmt takes (shadowing Grid path, binary name, shll bin dir).
+	suggestGridPathCollisionFmt = "shadowed on PATH by Grid-managed %s (%s) — standalone gmux stays independent; ensure %s precedes it on PATH if you want standalone gmux first (run 'shll setup shell')"
 	// suggestDelegatedMissingFmt is the install hint for a delegated (non-brew)
 	// tool whose probe reports absent — there is no formula to brew-install, so
 	// the suggestion names the tool's delegated install argv (e.g. `hexokit desktop
@@ -147,8 +149,8 @@ present in your rc file. hexokit-desktop is checked through ` + "`hexokit deskto
 and grid-desktop is checked statelessly on macOS (/Applications/Grid.app) and
 graphical Linux (skipped cleanly as OK on headless Linux in whole-suite mode).
 doctor also checks that tmux >= 3.8, grid (+ gridd alignment when active), and
-gmux (+ gmuxd when managed) are available (reporting version, source: system or
-shll-managed, PATH shadow collisions, and hexokit_features when supported).
+gmux (+ gmuxd when managed) are available (reporting version, source: system,
+shll-managed, or grid-managed, PATH shadow collisions, and hexokit_features when supported).
 
 Profile-scoped invocations exit 0 when that standalone profile is healthy:
   shll doctor grid           inspect standalone Grid CLI only
@@ -234,7 +236,7 @@ func evaluateSuiteTool(ctx context.Context, env func(string) string, home string
 	case tool.Name == tmuxTool.Name:
 		return evaluateTmux(ctx, home)
 	case tool.Name == gmuxToolName:
-		return evaluateGmux(ctx, home)
+		return evaluateGmux(ctx, env, home)
 	case tool.delegated():
 		return evaluateDelegatedTool(ctx, tool)
 	case tool.Name == gridToolName:
@@ -258,7 +260,7 @@ func runGridProfileDoctor(ctx context.Context, jsonOut bool, env func(string) st
 
 	// Toolkit order: gmux, grid, gridd, grid-desktop.
 	if sel.gridd {
-		appendRes(evaluateGmux(ctx, home))
+		appendRes(evaluateGmux(ctx, env, home))
 	}
 	if sel.grid || sel.gridd {
 		appendRes(evaluateGrid(ctx, home))
@@ -826,8 +828,8 @@ func evaluateGridDesktop(env func(string) string, home string, allowHeadlessSkip
 	}
 }
 
-func evaluateGmux(ctx context.Context, home string) doctorResult {
-	st := probeGmuxStatus(ctx, home)
+func evaluateGmux(ctx context.Context, env func(string) string, home string) doctorResult {
+	st := probeGmuxStatusWithEnv(ctx, env, home)
 	if !st.Installed {
 		return doctorResult{
 			Tool:       releases.GmuxBinaryName,
@@ -857,6 +859,10 @@ func evaluateGmux(ctx context.Context, home string) doctorResult {
 		}
 	}
 	if st.Managed && st.ShadowedBy != "" {
+		sugFmt := suggestPathCollisionFmt
+		if st.ShadowedByGrid {
+			sugFmt = suggestGridPathCollisionFmt
+		}
 		return doctorResult{
 			Tool:       releases.GmuxBinaryName,
 			Status:     markerWarn,
@@ -864,10 +870,14 @@ func evaluateGmux(ctx context.Context, home string) doctorResult {
 			Source:     st.Source,
 			OnPath:     true,
 			VersionOK:  true,
-			Suggestion: fmt.Sprintf(suggestPathCollisionFmt, st.ShadowedBy, releases.GmuxBinaryName, releases.BinDir(home)),
+			Suggestion: fmt.Sprintf(sugFmt, st.ShadowedBy, releases.GmuxBinaryName, releases.BinDir(home)),
 		}
 	}
 	if st.Managed && st.DaemonShadowedBy != "" {
+		sugFmt := suggestPathCollisionFmt
+		if st.DaemonShadowedByGrid {
+			sugFmt = suggestGridPathCollisionFmt
+		}
 		return doctorResult{
 			Tool:       releases.GmuxBinaryName,
 			Status:     markerWarn,
@@ -875,7 +885,7 @@ func evaluateGmux(ctx context.Context, home string) doctorResult {
 			Source:     st.Source,
 			OnPath:     true,
 			VersionOK:  true,
-			Suggestion: fmt.Sprintf(suggestPathCollisionFmt, st.DaemonShadowedBy, releases.GmuxDaemonName, releases.BinDir(home)),
+			Suggestion: fmt.Sprintf(sugFmt, st.DaemonShadowedBy, releases.GmuxDaemonName, releases.BinDir(home)),
 		}
 	}
 	return doctorResult{

@@ -88,12 +88,17 @@ shll update resolves the latest GitHub Releases in parallel via GitHub
 checksums.txt (fail closed), and atomically swaps binaries under
 ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + ` with zero Homebrew or sudo required.
 
-With no arguments the command processes shll itself, the whole roster, and
-installs or upgrades ` + "`hexokit-tmux`" + ` (the custom ` + "`shllai/tmux`" + ` build) and managed
-` + "`shllai/gmux`" + ` (` + "`libexec/gmux/<ver>/`" + `, ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `). Pass one or more targets
+With no arguments the command processes shll itself, the whole roster (including
+standalone ` + "`shllai/gmux`" + ` — ` + "`libexec/gmux/<ver>/`" + `, ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `), and
+installs or upgrades ` + "`hexokit-tmux`" + ` (the custom ` + "`shllai/tmux`" + ` build). Pass one or more targets
 to scope the run. Valid targets are ` + validTargets() + `.
 The legacy names rk and run-kit resolve to hexokit. Unknown targets fail before
 any work.
+
+Standalone ` + "`gmux`" + ` ownership: direct ` + "`shll update gmux`" + `, delegated ` + "`gmux update`" + `, and
+bulk ` + "`shll update`" + ` share the standalone ownership rules with ` + "`gmux`" + ` and never modify
+or overwrite Grid-managed pinned ` + "`gmux`" + ` + ` + "`gmuxd`" + ` pairs (even when a Grid binary
+shadows a standalone installation on ` + "`PATH`" + `).
 
 Independent Grid profiles:
   shll update grid           update standalone Grid CLI (keeps gridd aligned if active; never pulls in gmux on client-only hosts)
@@ -270,6 +275,7 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		}
 	}
 
+	var skipNotes []string
 	addedGridCandidate := false
 	for _, t := range selected {
 		switch t.Name {
@@ -300,7 +306,19 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 		case gridDesktopToolName:
 			// Handled separately via Releases grid-desktop flow below.
 		case gmuxToolName:
-			directCandidates = append(directCandidates, gmuxUpdateCandidate(probeGmuxStatus(ctx, home)))
+			gmuxSt := probeGmuxStatusWithEnv(ctx, env, home)
+			if gmuxSt.GridManaged && !gmuxSt.Managed {
+				skipNotes = append(skipNotes, fmt.Sprintf(gmuxGridManagedSkipFmt, gmuxSt.BinPath, gmuxSt.GridManagedReason))
+				continue
+			}
+			if gmuxSt.ShadowedByGrid {
+				binDir := releases.BinDir(home)
+				skipNotes = append(skipNotes, fmt.Sprintf(gmuxGridShadowNoteFmt, releases.GmuxBinaryName, gmuxSt.ShadowedBy, binDir, binDir))
+			} else if gmuxSt.DaemonShadowedByGrid {
+				binDir := releases.BinDir(home)
+				skipNotes = append(skipNotes, fmt.Sprintf(gmuxGridShadowNoteFmt, releases.GmuxDaemonName, gmuxSt.DaemonShadowedBy, binDir, binDir))
+			}
+			directCandidates = append(directCandidates, gmuxUpdateCandidate(gmuxSt))
 		default:
 			if t.directManaged() {
 				if t.Name == hexokitToolName {
@@ -400,7 +418,6 @@ func runUpdateWithOptions(ctx context.Context, env func(string) string, stdout, 
 	}
 	majorGuardTriggered := hexokitMajorCrossing || (tmuxInSwaps && len(oldTmuxServers) > 0)
 
-	var skipNotes []string
 	var desktopResolved releases.ResolvedDesktopRelease
 	var desktopResolveErr error
 	var desktopBeforeVer string

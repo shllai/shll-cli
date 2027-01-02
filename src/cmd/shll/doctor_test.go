@@ -295,7 +295,7 @@ func TestDoctor_ProblemTailDenominatorCountsAllRows(t *testing.T) {
 	_ = runDoctor(context.Background(), false, rcEnv(dir), &stdout, &stderr)
 	out := stdout.String()
 
-	want := fmt.Sprintf("1 of %d tools have problems", len(Roster)+3)
+	want := fmt.Sprintf("1 of %d tools have problems", len(Roster)+2)
 	if !strings.Contains(out, want) {
 		t.Errorf("problem tail denominator wrong: want %q in output:\n%s", want, out)
 	}
@@ -450,8 +450,8 @@ func TestDoctor_JSONShapeAndExit(t *testing.T) {
 		t.Fatalf("JSON unmarshal err = %v\noutput:\n%s", err, raw)
 	}
 	// One shll-first object plus one per roster tool plus tmux plus gmux.
-	if len(results) != len(Roster)+3 {
-		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux + gmux)", len(results), len(Roster)+3)
+	if len(results) != len(Roster)+2 {
+		t.Fatalf("JSON has %d objects, want %d (shll + roster + tmux)", len(results), len(Roster)+2)
 	}
 	// shll-first object, then roster order preserved (offset by 1).
 	if results[0].Tool != shllSelf.Name {
@@ -1268,8 +1268,8 @@ func TestDoctor_GmuxRow(t *testing.T) {
 			t.Fatal(err)
 		}
 		gridAt := slices.IndexFunc(results, func(r doctorResult) bool { return r.Tool == gridToolName })
-		if len(results) != len(Roster)+3 || gridAt < 1 || results[gridAt-1].Tool != releases.GmuxBinaryName {
-			t.Fatalf("expected gmux directly before grid in %d rows, got %+v", len(Roster)+3, results)
+		if len(results) != len(Roster)+2 || gridAt < 1 || results[gridAt-1].Tool != releases.GmuxBinaryName {
+			t.Fatalf("expected gmux directly before grid in %d rows, got %+v", len(Roster)+2, results)
 		}
 		gm := resultByTool(results)[releases.GmuxBinaryName]
 		if gm.Status != markerOK || gm.Version != "v0.1.4" || gm.Source != releases.GmuxSourceManaged || !gm.OnPath || !gm.VersionOK {
