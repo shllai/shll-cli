@@ -344,3 +344,145 @@ func TestGmuxInstalled_PartialAndCollisionDetection(t *testing.T) {
 		t.Fatal("GmuxInstalled = true with missing libexec gmuxd, want false")
 	}
 }
+
+func TestClassifyGmuxPath_OwnershipRules(t *testing.T) {
+	baseTmp := t.TempDir()
+	homeDir := filepath.Join(baseTmp, "user-home")
+	shllHome := filepath.Join(homeDir, ".local", "share", "shll")
+	gridCache := filepath.Join(baseTmp, "custom-grid-cache")
+	envMap := map[string]string{
+		"HOME":                homeDir,
+		"XDG_CACHE_HOME":      filepath.Join(homeDir, ".cache"),
+		"XDG_DATA_HOME":       filepath.Join(homeDir, ".local", "share"),
+		"GRID_GMUX_CACHE_DIR": gridCache,
+	}
+	env := func(k string) string { return envMap[k] }
+
+	t.Run("GRID_GMUX_CACHE_DIR classified as grid-managed", func(t *testing.T) {
+		p := filepath.Join(gridCache, "0.1.4", "bin", "gmux")
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		own, reason := ClassifyGmuxPath(p, shllHome, env)
+		if own != GmuxOwnershipGridManaged || reason == "" {
+			t.Fatalf("ClassifyGmuxPath = (%q, %q), want (%q, non-empty)", own, reason, GmuxOwnershipGridManaged)
+		}
+	})
+
+	t.Run("Grid.app and adjacent grid/gmux, grid/bin, grid/libexec paths classified as grid-managed", func(t *testing.T) {
+		for _, p := range []string{
+			"/Applications/Grid.app/Contents/Resources/bin/gmux",
+			filepath.Join(baseTmp, "opt", "grid", "gmux", "0.1.4", "bin", "gmux"),
+			filepath.Join(baseTmp, "opt", "grid", "bin", "gmux"),
+			filepath.Join(baseTmp, "opt", "grid", "libexec", "gmux", "0.1.4", "gmux"),
+			filepath.Join(homeDir, ".cache", "grid", "0.1.4", "gmux"),
+			filepath.Join(homeDir, ".local", "share", "grid", "bin", "gmux"),
+			filepath.Join(homeDir, "Library", "Caches", "grid", "0.1.4", "gmux"),
+			filepath.Join(homeDir, "Library", "Application Support", "Grid", "bin", "gmux"),
+		} {
+			own, _ := ClassifyGmuxPath(p, shllHome, env)
+			if own != GmuxOwnershipGridManaged {
+				t.Errorf("ClassifyGmuxPath(%q) = %q, want %q", p, own, GmuxOwnershipGridManaged)
+			}
+		}
+	})
+
+	t.Run("sibling and ancestor .grid-managed / pinned-version.env markers classified as grid-managed", func(t *testing.T) {
+		for _, marker := range []string{".grid-managed", "pinned-version.env"} {
+			root := filepath.Join(baseTmp, "marker-"+marker)
+			binDir := filepath.Join(root, "0.1.4", "bin")
+			if err := os.MkdirAll(binDir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			binPath := filepath.Join(binDir, "gmux")
+			if err := os.WriteFile(binPath, []byte("bin"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, marker), []byte("GMUX_VERSION=0.1.4\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			own, reason := ClassifyGmuxPath(binPath, shllHome, env)
+			if own != GmuxOwnershipGridManaged || reason == "" {
+				t.Errorf("marker %s: ClassifyGmuxPath = (%q, %q), want grid-managed", marker, own, reason)
+			}
+		}
+	})
+
+	t.Run("shll/bin symlink pointing to Grid-managed binary fails closed as grid-managed", func(t *testing.T) {
+		gridBin := filepath.Join(gridCache, "0.1.4", "bin", "gmux-target")
+		if err := os.MkdirAll(filepath.Dir(gridBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(gridBin, []byte("grid-gmux"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(BinDir(shllHome), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		shllLink := filepath.Join(BinDir(shllHome), "gmux-grid-link")
+		if err := os.Symlink(gridBin, shllLink); err != nil {
+			t.Fatal(err)
+		}
+		own, _ := ClassifyGmuxPath(shllLink, shllHome, env)
+		if own != GmuxOwnershipGridManaged {
+			t.Fatalf("symlink from shll/bin to Grid = %q, want %q", own, GmuxOwnershipGridManaged)
+		}
+	})
+
+	t.Run("shll/bin symlink pointing to foreign dev binary is unmanaged", func(t *testing.T) {
+		devBin := filepath.Join(baseTmp, "dev-build", "target", "debug", "gmux")
+		if err := os.MkdirAll(filepath.Dir(devBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(devBin, []byte("dev"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(BinDir(shllHome), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		shllLink := filepath.Join(BinDir(shllHome), "gmux-dev-link")
+		if err := os.Symlink(devBin, shllLink); err != nil {
+			t.Fatal(err)
+		}
+		own, _ := ClassifyGmuxPath(shllLink, shllHome, env)
+		if own != GmuxOwnershipUnmanaged {
+			t.Fatalf("symlink from shll/bin to foreign dev binary = %q, want %q", own, GmuxOwnershipUnmanaged)
+		}
+	})
+
+	t.Run("canonical shll-managed libexec install and plain system binary", func(t *testing.T) {
+		verDir := ToolVersionDir(shllHome, "gmux", "0.1.4")
+		if err := os.MkdirAll(verDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(verDir, "gmux"), []byte("cli"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink("0.1.4", ToolCurrentLink(shllHome, "gmux")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(BinDir(shllHome), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		shllBin := filepath.Join(BinDir(shllHome), "gmux")
+		if err := os.Symlink("../libexec/gmux/current/gmux", shllBin); err != nil {
+			t.Fatal(err)
+		}
+		if own, _ := ClassifyGmuxPath(shllBin, shllHome, env); own != GmuxOwnershipShllManaged {
+			t.Errorf("shll-managed bin = %q, want %q", own, GmuxOwnershipShllManaged)
+		}
+		sysBin := filepath.Join(baseTmp, "usr-local-bin", "gmux")
+		if err := os.MkdirAll(filepath.Dir(sysBin), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(sysBin, []byte("sys"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if own, _ := ClassifyGmuxPath(sysBin, shllHome, env); own != GmuxOwnershipSystem {
+			t.Errorf("system bin = %q, want %q", own, GmuxOwnershipSystem)
+		}
+	})
+}

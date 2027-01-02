@@ -32,11 +32,10 @@ func newInstallCmd() *cobra.Command {
 		Long: `Install every roster tool that isn't already installed, or install an
 independent Grid profile.
 
-With no arguments, shll install iterates the roster (` + "`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`" + `),
-and installs ` + "`hexokit-tmux`" + `, the custom ` + "`shllai/tmux`" + ` build (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `), and managed ` + "`shllai/gmux`" + `
-(` + "`libexec/gmux/<ver>/`" + ` + ` + "`bin/gmux`" + `, ` + "`bin/gmuxd`" + `) unconditionally
-(so HexoKit's ` + "`hexokit_features`" + ` extensions and Grid's ` + "`gmux`" + ` engine are active even when stock system
-` + "`tmux >= 3.8`" + `, ` + "`gmux`" + `, or ` + "`grid`" + ` is already on PATH). Direct CLI tools are downloaded in parallel from GitHub Releases,
+With no arguments, shll install iterates the roster (` + "`fab-kit`, `gig`, `wt`, `idea`, `tu`, `hop`, `gmux`, `grid`, `grid-desktop`, `hexokit`, `hexokit-desktop`" + `),
+and installs ` + "`hexokit-tmux`" + `, the custom ` + "`shllai/tmux`" + ` build (` + "`libexec/tmux/<ver>/`" + ` + ` + "`bin/tmux`" + `), unconditionally
+(so HexoKit's ` + "`hexokit_features`" + ` extensions and standalone ` + "`gmux`" + ` (` + "`gmux`" + ` + ` + "`gmuxd`" + `) are active even when stock system
+` + "`tmux >= 3.8`" + `, ` + "`gmux`" + `, or ` + "`grid`" + ` is already on PATH; Grid-managed pinned ` + "`gmux`" + ` + ` + "`gmuxd`" + ` pairs are preserved untouched). Direct CLI tools are downloaded in parallel from GitHub Releases,
 SHA256-verified (fail closed), and atomically swapped into ` + "`${XDG_DATA_HOME:-$HOME/.local/share}/shll/`" + `
 with zero Homebrew or sudo required.
 
@@ -189,7 +188,18 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 			}
 			continue
 		}
-		if needsDirectInstall(ctx, home, t, griddRequired) {
+		if t.Name == gmuxToolName {
+			gmuxSt := probeGmuxStatusWithEnv(ctx, env, home)
+			if gmuxSt.GridManaged && !gmuxSt.Managed {
+				skipNotes = append(skipNotes, fmt.Sprintf(gmuxGridManagedSkipFmt, gmuxSt.BinPath, gmuxSt.GridManagedReason))
+				continue
+			}
+			if !gmuxSt.Managed {
+				directMissing = append(directMissing, t)
+			}
+			continue
+		}
+		if needsDirectInstall(ctx, env, home, t, griddRequired) {
 			directMissing = append(directMissing, t)
 			if t.Name == hexokitToolName {
 				hexokitMissing = true
@@ -289,13 +299,15 @@ func runInstallWithOptions(ctx context.Context, env func(string) string, stdout,
 }
 
 // needsDirectInstall reports whether a directly downloaded suite tool is
-// missing. Managed tmux and gmux are required even when a system one exists.
-func needsDirectInstall(ctx context.Context, home string, t Tool, griddRequired bool) bool {
+// missing. Managed tmux and standalone gmux are required even when a system one
+// exists (Grid-managed pinned gmux pairs are preserved untouched).
+func needsDirectInstall(ctx context.Context, env func(string) string, home string, t Tool, griddRequired bool) bool {
 	switch t.Name {
 	case tmuxTool.Name:
 		return !probeTmuxStatus(ctx, home).Managed
 	case gmuxToolName:
-		return !probeGmuxStatus(ctx, home).Managed
+		st := probeGmuxStatusWithEnv(ctx, env, home)
+		return !st.Managed && !st.GridManaged
 	case gridToolName:
 		st := probeGridStatus(ctx, home)
 		return !st.Managed || (griddRequired && !st.GriddManaged)
@@ -325,7 +337,10 @@ func runGridProfileInstall(ctx context.Context, env func(string) string, home st
 	needDesktop := false
 
 	if sel.gridd {
-		if gmuxSt := probeGmuxStatus(ctx, home); !gmuxSt.Managed {
+		gmuxSt := probeGmuxStatusWithEnv(ctx, env, home)
+		if gmuxSt.GridManaged && !gmuxSt.Managed {
+			fmt.Fprintf(stdout, gmuxGridManagedSkipFmt+"\n", gmuxSt.BinPath, gmuxSt.GridManagedReason)
+		} else if !gmuxSt.Managed {
 			reqs = append(reqs, releases.InstallRequest{Spec: releases.GmuxSpec()})
 			preview = append(preview, previewRow{
 				label: releases.GmuxBinaryName,

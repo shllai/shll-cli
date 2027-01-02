@@ -4,6 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -289,7 +292,7 @@ func TestUpdate_GridAndGmuxDefaultProvisioningAndTargetedCommands(t *testing.T) 
 		seedDirectInstall(t, home, "shll", "0.9.0", assets["shll"].files, shllSelf.releaseSpec().Symlinks)
 		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux-hk1"}, releases.TmuxSpec().Symlinks)
 		for _, tool := range Roster {
-			if tool.directManaged() && tool.Name != gridToolName {
+			if tool.directManaged() && tool.Name != gridToolName && tool.Name != gmuxToolName {
 				spec := assets[tool.Repo]
 				seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
 			}
@@ -591,5 +594,460 @@ func TestUpdate_GridAndGmuxDefaultProvisioningAndTargetedCommands(t *testing.T) 
 		if ver, ok := releases.GmuxInstalled(home); !ok || ver != "0.1.4" {
 			t.Fatalf("existing gmux corrupted: (%q, %v)", ver, ok)
 		}
+	})
+}
+
+func sha256FileHex(t *testing.T, path string) string {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s for sha256: %v", path, err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+func seedGridPinnedGmuxLayout(t *testing.T, cacheDir, ver string) (binDir string, snapshots map[string]string) {
+	t.Helper()
+	binDir = filepath.Join(cacheDir, ver, "bin")
+	if err := os.MkdirAll(binDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gmuxPath := filepath.Join(binDir, releases.GmuxBinaryName)
+	gmuxdPath := filepath.Join(binDir, releases.GmuxDaemonName)
+	pinPath := filepath.Join(cacheDir, "pinned-version.env")
+	checksumsPath := filepath.Join(cacheDir, ver, "checksums.txt")
+
+	gmuxBody := fmt.Sprintf("#!/bin/sh\necho 'gmux version v%s'\n", ver)
+	gmuxdBody := fmt.Sprintf("#!/bin/sh\necho 'gmuxd version v%s'\n", ver)
+	if err := os.WriteFile(gmuxPath, []byte(gmuxBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gmuxdPath, []byte(gmuxdBody), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	pinBody := fmt.Sprintf("GMUX_VERSION=%s\nSHA256_LINUX_AMD64=%s\n", ver, sha256FileHex(t, gmuxPath))
+	if err := os.WriteFile(pinPath, []byte(pinBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checksumsBody := fmt.Sprintf("%s  gmux\n%s  gmuxd\n", sha256FileHex(t, gmuxPath), sha256FileHex(t, gmuxdPath))
+	if err := os.WriteFile(checksumsPath, []byte(checksumsBody), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	snapshots = map[string]string{
+		gmuxPath:      sha256FileHex(t, gmuxPath),
+		gmuxdPath:     sha256FileHex(t, gmuxdPath),
+		pinPath:       sha256FileHex(t, pinPath),
+		checksumsPath: sha256FileHex(t, checksumsPath),
+	}
+	return binDir, snapshots
+}
+
+func assertFilesUnchanged(t *testing.T, snapshots map[string]string) {
+	t.Helper()
+	for path, want := range snapshots {
+		got := sha256FileHex(t, path)
+		if got != want {
+			t.Errorf("Grid-managed file %s was modified: sha256=%s, want=%s", path, got, want)
+		}
+	}
+}
+
+func TestGmuxOwnershipLayouts_StandaloneGridOnlyAndMixed(t *testing.T) {
+	t.Run("standalone-only layout updates cleanly across direct, delegated, and bulk updates", func(t *testing.T) {
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		defer changelog.SetTransportForTest(clSrv.URL, clSrv.Client())()
+
+		env, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		shllBin := releases.BinDir(home)
+		t.Setenv("PATH", shllBin+":/usr/bin:/bin")
+		t.Setenv(releases.EnvShllHome, home)
+		t.Setenv(releases.EnvGridGmuxCacheDir, "")
+
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "#!/bin/sh\necho shll v0.9.0\n"}}
+		assets["gmux"] = fakeAssetSpec{
+			version: "0.1.5",
+			files: map[string]string{
+				"gmux":  "#!/bin/sh\necho 'gmux version v0.1.5'\n",
+				"gmuxd": "#!/bin/sh\necho 'gmuxd version v0.1.5'\n",
+			},
+		}
+		seedDirectInstall(t, home, "shll", "0.9.0", assets["shll"].files, shllSelf.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "#!/bin/sh\necho 'tmux " + testTmuxVersion + "'\n"}, releases.TmuxSpec().Symlinks)
+		for _, tool := range Roster {
+			if !tool.directManaged() || tool.Name == gmuxToolName {
+				continue
+			}
+			spec := assets[tool.Repo]
+			seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+		}
+		seedDirectInstall(t, home, releases.GmuxBinaryName, "0.1.3", map[string]string{
+			releases.GmuxBinaryName: "#!/bin/sh\necho 'gmux version v0.1.3'\n",
+			releases.GmuxDaemonName: "#!/bin/sh\necho 'gmuxd version v0.1.3'\n",
+		}, releases.GmuxSpec().Symlinks)
+
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+
+		// 1. Direct `shll update gmux` (real proc execution against isolated PATH scripts).
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"gmux"}); err != nil {
+			t.Fatalf("direct shll update gmux err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.GmuxInstalled(home); !ok || ver != "0.1.5" {
+			t.Fatalf("standalone gmux after direct update = (%q, %v), want (0.1.5, true)", ver, ok)
+		}
+
+		// 2. Bulk `shll update` upgrades standalone gmux to 0.1.6.
+		assets["gmux"] = fakeAssetSpec{
+			version: "0.1.6",
+			files: map[string]string{
+				"gmux":  "#!/bin/sh\necho 'gmux version v0.1.6'\n",
+				"gmuxd": "#!/bin/sh\necho 'gmuxd version v0.1.6'\n",
+			},
+		}
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && slices.Equal(req.Args, []string{"-V"}) {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == "gmux" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gmux version v0.1.5\n")}
+			}
+			if filepath.Base(req.Name) == "grid" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
+			}
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" {
+				return proc.Result{}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("bulk shll update err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.GmuxInstalled(home); !ok || ver != "0.1.6" {
+			t.Fatalf("standalone gmux after bulk update = (%q, %v), want (0.1.6, true)", ver, ok)
+		}
+	})
+
+	t.Run("Grid-managed-only layout preserves Grid pinned gmux and gmuxd across direct, bulk, gridd, and install", func(t *testing.T) {
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		defer changelog.SetTransportForTest(clSrv.URL, clSrv.Client())()
+
+		envBase, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		gridCache := filepath.Join(dir, "grid-gmux-cache")
+		gridBinDir, snapshots := seedGridPinnedGmuxLayout(t, gridCache, "0.1.4")
+
+		shllBin := releases.BinDir(home)
+		if err := os.MkdirAll(shllBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		isoPath := gridBinDir + ":" + shllBin + ":/usr/bin:/bin"
+		t.Setenv("PATH", isoPath)
+		t.Setenv(releases.EnvShllHome, home)
+		t.Setenv(releases.EnvGridGmuxCacheDir, gridCache)
+
+		env := func(k string) string {
+			switch k {
+			case releases.EnvGridGmuxCacheDir:
+				return gridCache
+			case "PATH":
+				return isoPath
+			default:
+				return envBase(k)
+			}
+		}
+
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-0.9.0"}}
+		assets["gmux"] = fakeAssetSpec{
+			version: "0.1.9",
+			files: map[string]string{
+				"gmux":  "#!/bin/sh\necho 'gmux version v0.1.9'\n",
+				"gmuxd": "#!/bin/sh\necho 'gmuxd version v0.1.9'\n",
+			},
+		}
+		seedDirectInstall(t, home, "shll", "0.9.0", assets["shll"].files, shllSelf.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		for _, tool := range Roster {
+			if !tool.directManaged() || tool.Name == gmuxToolName {
+				continue
+			}
+			spec := assets[tool.Repo]
+			seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+		}
+
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+
+		// 1. Direct `shll update gmux` (dry-run and real) skips cleanly and never creates standalone shadow.
+		for _, dry := range []bool{true, false} {
+			var stdout, stderr bytes.Buffer
+			if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, dry, []string{"gmux"}); err != nil {
+				t.Fatalf("direct shll update gmux (dry=%v) err = %v, stderr: %s", dry, err, stderr.String())
+			}
+			if !strings.Contains(stdout.String(), "managed by Grid") {
+				t.Errorf("direct shll update gmux (dry=%v) expected Grid-managed skip note, got:\n%s", dry, stdout.String())
+			}
+			if _, ok := releases.GmuxInstalled(home); ok {
+				t.Fatalf("Grid-managed-only update must not create standalone shll gmux")
+			}
+			assertFilesUnchanged(t, snapshots)
+		}
+
+		// 2. Bulk `shll update` skips gmux cleanly and preserves Grid binaries + checksums.
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && slices.Equal(req.Args, []string{"-V"}) {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == "grid" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
+			}
+			if filepath.Base(req.Name) == "gmux" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gmux version v0.1.4\n")}
+			}
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" {
+				return proc.Result{}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("bulk shll update err = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "managed by Grid") {
+			t.Errorf("bulk shll update expected Grid-managed skip note, got:\n%s", stdout.String())
+		}
+		if _, ok := releases.GmuxInstalled(home); ok {
+			t.Fatalf("bulk update on Grid-managed-only host must not install standalone gmux")
+		}
+		assertFilesUnchanged(t, snapshots)
+
+		// 3. `shll install` (whole-suite) preserves Grid's pinned gmux without shadowing.
+		stdout.Reset()
+		stderr.Reset()
+		if err := runInstall(context.Background(), env, &stdout, &stderr, false, false, true, true, nil); err != nil {
+			t.Fatalf("shll install err = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "managed by Grid") {
+			t.Errorf("shll install expected Grid-managed skip note, got:\n%s", stdout.String())
+		}
+		if _, ok := releases.GmuxInstalled(home); ok {
+			t.Fatalf("shll install on Grid-managed-only host must not create standalone gmux")
+		}
+		assertFilesUnchanged(t, snapshots)
+
+		// 4. `shll doctor --json` reports gmux OK with source "grid-managed".
+		stdout.Reset()
+		stderr.Reset()
+		_ = runDoctorWithArgs(context.Background(), true, false, env, &stdout, &stderr, nil)
+		var docRows []doctorResult
+		if err := json.Unmarshal(stdout.Bytes(), &docRows); err != nil {
+			t.Fatalf("unmarshal doctor JSON: %v\n%s", err, stdout.String())
+		}
+		var foundGmux *doctorResult
+		for i := range docRows {
+			if docRows[i].Tool == releases.GmuxBinaryName {
+				foundGmux = &docRows[i]
+				break
+			}
+		}
+		if foundGmux == nil || foundGmux.Status != markerOK || foundGmux.Source != releases.GmuxSourceGridManaged || foundGmux.Version != "v0.1.4" {
+			t.Fatalf("doctor gmux row = %+v, want OK v0.1.4 grid-managed", foundGmux)
+		}
+		assertFilesUnchanged(t, snapshots)
+	})
+
+	t.Run("mixed layout with Grid binary FIRST on PATH updates standalone only and preserves Grid binaries and checksums", func(t *testing.T) {
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		defer changelog.SetTransportForTest(clSrv.URL, clSrv.Client())()
+
+		envBase, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		gridCache := filepath.Join(dir, "grid-gmux-cache")
+		gridBinDir, snapshots := seedGridPinnedGmuxLayout(t, gridCache, "0.1.4")
+
+		// Seed standalone gmux v0.1.3 under SHLL_HOME.
+		seedDirectInstall(t, home, releases.GmuxBinaryName, "0.1.3", map[string]string{
+			releases.GmuxBinaryName: "#!/bin/sh\necho 'gmux version v0.1.3'\n",
+			releases.GmuxDaemonName: "#!/bin/sh\necho 'gmuxd version v0.1.3'\n",
+		}, releases.GmuxSpec().Symlinks)
+
+		shllBin := releases.BinDir(home)
+		// Put Grid's pinned binary FIRST on PATH so it shadows shll/bin/gmux{,d}.
+		isoPath := gridBinDir + ":" + shllBin + ":/usr/bin:/bin"
+		t.Setenv("PATH", isoPath)
+		t.Setenv(releases.EnvShllHome, home)
+		t.Setenv(releases.EnvGridGmuxCacheDir, gridCache)
+
+		// Precondition check: PATH resolves gmux to Grid's binary first.
+		if got := proc.Path(releases.GmuxBinaryName); got != filepath.Join(gridBinDir, releases.GmuxBinaryName) {
+			t.Fatalf("precondition failed: proc.Path(gmux) = %q, want %q", got, filepath.Join(gridBinDir, releases.GmuxBinaryName))
+		}
+
+		env := func(k string) string {
+			switch k {
+			case releases.EnvGridGmuxCacheDir:
+				return gridCache
+			case "PATH":
+				return isoPath
+			default:
+				return envBase(k)
+			}
+		}
+
+		assets := defaultDirectAssets()
+		assets["shll"] = fakeAssetSpec{version: "0.9.0", files: map[string]string{"shll": "shll-0.9.0"}}
+		assets["gmux"] = fakeAssetSpec{
+			version: "0.1.5",
+			files: map[string]string{
+				"gmux":  "#!/bin/sh\necho 'gmux version v0.1.5'\n",
+				"gmuxd": "#!/bin/sh\necho 'gmuxd version v0.1.5'\n",
+			},
+		}
+		seedDirectInstall(t, home, "shll", "0.9.0", assets["shll"].files, shllSelf.releaseSpec().Symlinks)
+		seedDirectInstall(t, home, "tmux", testTmuxVersion, map[string]string{"tmux": "tmux"}, releases.TmuxSpec().Symlinks)
+		for _, tool := range Roster {
+			if !tool.directManaged() || tool.Name == gmuxToolName {
+				continue
+			}
+			spec := assets[tool.Repo]
+			seedDirectInstall(t, home, tool.Name, spec.version, spec.files, tool.releaseSpec().Symlinks)
+		}
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+
+		// 1. Direct `shll update gmux` (also the delegation target of standalone `gmux update`).
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"gmux"}); err != nil {
+			t.Fatalf("direct shll update gmux in mixed layout err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.GmuxInstalled(home); !ok || ver != "0.1.5" {
+			t.Fatalf("standalone gmux after direct update = (%q, %v), want (0.1.5, true)", ver, ok)
+		}
+		if !strings.Contains(stdout.String(), "Grid-managed") || !strings.Contains(stdout.String(), "remains untouched") {
+			t.Errorf("expected Grid-shadow preservation note in stdout:\n%s", stdout.String())
+		}
+		assertFilesUnchanged(t, snapshots)
+
+		// 2. Bulk `shll update` advances standalone gmux 0.1.5 -> 0.1.6 while leaving Grid pinned 0.1.4 untouched.
+		assets["gmux"] = fakeAssetSpec{
+			version: "0.1.6",
+			files: map[string]string{
+				"gmux":  "#!/bin/sh\necho 'gmux version v0.1.6'\n",
+				"gmuxd": "#!/bin/sh\necho 'gmuxd version v0.1.6'\n",
+			},
+		}
+		startReleaseServer(t, assets, &fakeAssetSpec{version: testTmuxVersion, files: map[string]string{"tmux": "tmux"}}, "")
+		managedGmux := filepath.Join(shllBin, releases.GmuxBinaryName)
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if filepath.Base(req.Name) == "tmux" && slices.Equal(req.Args, []string{"-V"}) {
+				return proc.Result{Stdout: []byte("tmux " + testTmuxVersion + "\n")}
+			}
+			if req.Name == managedGmux && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gmux version v0.1.5\n")}
+			}
+			if filepath.Base(req.Name) == "grid" && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("grid version v" + testGridVersion + "\n")}
+			}
+			if isRkDesktopProbe(req) {
+				return rkDesktopStatusResult(true)
+			}
+			if filepath.Base(req.Name) == hexokitToolName && len(req.Args) >= 2 && req.Args[0] == "desktop" {
+				return proc.Result{}
+			}
+			return proc.Result{Err: proc.ErrNotFound}
+		}})
+		stdout.Reset()
+		stderr.Reset()
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, nil); err != nil {
+			t.Fatalf("bulk shll update in mixed layout err = %v, stderr: %s", err, stderr.String())
+		}
+		if ver, ok := releases.GmuxInstalled(home); !ok || ver != "0.1.6" {
+			t.Fatalf("standalone gmux after bulk update = (%q, %v), want (0.1.6, true)", ver, ok)
+		}
+		assertFilesUnchanged(t, snapshots)
+
+		// 3. `shll doctor` reports WARN naming the Grid-managed shadow while probing standalone v0.1.6.
+		installFakeRunner(t, &fakeRunner{respond: func(req proc.Request) proc.Result {
+			if req.Name == managedGmux && slices.Equal(req.Args, []string{"--version"}) {
+				return proc.Result{Stdout: []byte("gmux version v0.1.6\n")}
+			}
+			return proc.Result{Stdout: []byte("v1.0.0\n")}
+		}})
+		docRes := evaluateGmux(context.Background(), env, home)
+		if docRes.Status != markerWarn || docRes.Source != releases.GmuxSourceManaged || docRes.Version != "v0.1.6" || !strings.Contains(docRes.Suggestion, "Grid-managed") {
+			t.Fatalf("evaluateGmux in mixed layout = %+v, want WARN shll-managed v0.1.6 naming Grid-managed shadow", docRes)
+		}
+		assertFilesUnchanged(t, snapshots)
+	})
+
+	t.Run("shll/bin/gmux symlink pointing into Grid-managed directory fails closed and leaves Grid untouched", func(t *testing.T) {
+		clSrv := httptest.NewServer(http.NotFoundHandler())
+		defer clSrv.Close()
+		defer changelog.SetTransportForTest(clSrv.URL, clSrv.Client())()
+
+		envBase, dir := installWiredEnvDir(t)
+		home := filepath.Join(dir, "shll-home")
+		gridCache := filepath.Join(dir, "grid-gmux-cache")
+		gridBinDir, snapshots := seedGridPinnedGmuxLayout(t, gridCache, "0.1.4")
+
+		shllBin := releases.BinDir(home)
+		if err := os.MkdirAll(shllBin, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(gridBinDir, releases.GmuxBinaryName), filepath.Join(shllBin, releases.GmuxBinaryName)); err != nil {
+			t.Fatal(err)
+		}
+		isoPath := shllBin + ":/usr/bin:/bin"
+		t.Setenv("PATH", isoPath)
+		t.Setenv(releases.EnvShllHome, home)
+		t.Setenv(releases.EnvGridGmuxCacheDir, gridCache)
+
+		env := func(k string) string {
+			switch k {
+			case releases.EnvGridGmuxCacheDir:
+				return gridCache
+			case "PATH":
+				return isoPath
+			default:
+				return envBase(k)
+			}
+		}
+
+		assets := defaultDirectAssets()
+		assets["gmux"] = fakeAssetSpec{
+			version: "0.1.9",
+			files: map[string]string{
+				"gmux":  "#!/bin/sh\necho 'gmux version v0.1.9'\n",
+				"gmuxd": "#!/bin/sh\necho 'gmuxd version v0.1.9'\n",
+			},
+		}
+		startReleaseServer(t, assets, nil, "")
+
+		var stdout, stderr bytes.Buffer
+		if err := runUpdate(context.Background(), withReexecEnv(env), &stdout, &stderr, false, []string{"gmux"}); err != nil {
+			t.Fatalf("shll update gmux with Grid symlink err = %v, stderr: %s", err, stderr.String())
+		}
+		if !strings.Contains(stdout.String(), "managed by Grid") {
+			t.Errorf("expected Grid-managed skip note, got:\n%s", stdout.String())
+		}
+		target, err := os.Readlink(filepath.Join(shllBin, releases.GmuxBinaryName))
+		if err != nil || target != filepath.Join(gridBinDir, releases.GmuxBinaryName) {
+			t.Errorf("shll/bin/gmux symlink was altered: target=%q err=%v", target, err)
+		}
+		assertFilesUnchanged(t, snapshots)
 	})
 }

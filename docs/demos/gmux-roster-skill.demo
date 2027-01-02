@@ -1,0 +1,10 @@
+# gmux in shll's direct CLI roster: skill glossary, list, and shll-toolkit SKILL.md.
+shll skill
+shll skill gmux
+shll skill grid
+shll list | grep -E '(gmux|grid )'
+shll setup agent --print
+# Grid-managed-only gmux ownership preservation (isolated GRID_GMUX_CACHE_DIR first on PATH).
+mkdir -p "$HOME/grid-cache/0.1.4/bin" "$HOME/empty-shll/bin" && printf '#!/bin/sh\necho "gmux version v0.1.4"\n' > "$HOME/grid-cache/0.1.4/bin/gmux" && printf '#!/bin/sh\necho "gmuxd version v0.1.4"\n' > "$HOME/grid-cache/0.1.4/bin/gmuxd" && printf 'GMUX_VERSION=0.1.4\n' > "$HOME/grid-cache/pinned-version.env" && chmod +x "$HOME/grid-cache/0.1.4/bin/gmux" "$HOME/grid-cache/0.1.4/bin/gmuxd"
+GRID_GMUX_CACHE_DIR="$HOME/grid-cache" SHLL_HOME="$HOME/empty-shll" PATH="$HOME/grid-cache/0.1.4/bin:$PATH" shll update gmux --dry-run
+GRID_GMUX_CACHE_DIR="$HOME/grid-cache" SHLL_HOME="$HOME/empty-shll" PATH="$HOME/grid-cache/0.1.4/bin:$PATH" shll doctor gridd | grep '^gmux'

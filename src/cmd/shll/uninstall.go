@@ -76,8 +76,8 @@ func newUninstallCmd() *cobra.Command {
 		Long: `Uninstall the HexoKit toolkit or an independent Grid profile.
 
 With no arguments, shll uninstall removes every direct-installed roster tool
-(` + "`hexokit`, `grid-desktop`, `grid`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`" + `), ` + "`hexokit-tmux`" + ` and
-managed ` + "`gmux`" + ` (` + "`gmux`" + `, ` + "`gmuxd`" + `, when installed under shll's managed root),
+(` + "`hexokit`, `grid-desktop`, `grid`, `gmux`, `hop`, `tu`, `idea`, `wt`, `gig`, `fab-kit`" + `), ` + "`hexokit-tmux`" + `
+(when installed under shll's managed root),
 including managed ` + "`grid-desktop`" + ` on both macOS (` + "`/Applications/Grid.app`" + `) and Linux,
 and ` + "`shll`" + ` itself. When Homebrew is present and legacy ` + "`sahil87/tap/*`" + ` formulas remain
 installed, those are removed too. Quit ` + "`Grid.app`" + ` first if running. The HexoKit
@@ -517,13 +517,13 @@ func runGridProfileUninstall(stdin io.Reader, stdout, stderr io.Writer, home str
 }
 
 // hasWholeSuiteToolsForGmux reports whether any unrelated direct-installed
-// HexoKit toolkit tool (other than grid/grid-desktop) is present under home.
+// HexoKit toolkit tool (other than grid/grid-desktop/gmux) is present under home.
 func hasWholeSuiteToolsForGmux(home string) bool {
 	if home == "" {
 		return false
 	}
 	for _, t := range Roster {
-		if !t.directManaged() || t.Name == gridToolName {
+		if !t.directManaged() || t.Name == gridToolName || t.Name == gmuxToolName {
 			continue
 		}
 		if _, ok := releases.InstalledVersion(home, t.Name, t.primaryBinary()); ok {
